@@ -95,6 +95,9 @@ def validate_manifest(m):
     need(isinstance(m.get('jsdec_enabled'), bool), 'manifest jsdec_enabled is invalid')
     for key in ('dependencies', 'toolchain', 'optimization', 'verification', 'licensing', 'source_package'):
         need(isinstance(m.get(key), dict), f'manifest {key} is invalid')
+    lic = m['licensing']
+    need(isinstance(lic.get('release_ready'), bool) and isinstance(lic.get('unresolved'), list)
+         and isinstance(lic.get('components'), list), 'manifest licensing fields are invalid')
     names = m.get('exported_rzweb_functions')
     need(isinstance(names, list) and names and all(isinstance(n, str) and n.startswith('rzweb_') for n in names), 'manifest exported_rzweb_functions is invalid')
     src = m['source_package']
@@ -174,6 +177,9 @@ def verify_release(root, directory, expected_fingerprint=None):
     need(stat.S_ISDIR(st.st_mode), f'{directory} is not a real directory')
     m = load_manifest(directory)
     need(m['verification'].get('status') == 'verified', f'release status is {m["verification"].get("status")!r}, not verified')
+    lic = m['licensing']
+    need(lic.get('release_ready') is True and len(lic.get('unresolved', [])) == 0,
+         'unresolved licensing obligations prevent release')
     if expected_fingerprint is not None:
         need(m['build_fingerprint'] == expected_fingerprint, 'build fingerprint differs: a version, option, pin or local input changed')
         need(m['wrapper_source_sha256'] == wrapper_sha256(root), 'wrapper sources changed')

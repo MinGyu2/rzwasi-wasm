@@ -1,0 +1,22 @@
+Disable Rizin's GPL plugins so the combined WASM binary stays license-compatible.
+
+Applied only to the disposable build copy of rzwasi. Rizin's default
+use_gpl=true builds subprojects/rzqnx (debug_qnx, io_qnx) and the GNU binutils
+plugins (arc_gnu, cris_gnu, lanai_gnu, z80_gnu), mixing GPL-2.0-only code with
+LGPL-3.0-only and Apache-2.0 code inside one linked binary. Passing
+-Duse_gpl=false omits those plugins and keeps the rest of Rizin intact.
+
+diff --git a/build.sh b/build.sh
+index 7f79c38..2f0b5a4 100644
+--- a/build.sh
++++ b/build.sh
+@@ -679,7 +679,8 @@ meson setup "${BUILD_DIR}" \
+     -Denable_rz_test=false \
+     -Dcli=enabled \
+     -Dportable=true \
+-    -Ddebugger=false
++    -Ddebugger=false \
++    -Duse_gpl=false
+ 
+ print_status "Removing pthread flags..."
+ find "${BUILD_DIR}" -name "*.ninja" -type f | while read ninja_file; do

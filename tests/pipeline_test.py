@@ -27,7 +27,7 @@ sys.dont_write_bytecode = True
 SCRATCH = Path(os.environ.get('RZWASI_SCRATCH') or PROJECT / '.tmp')
 SCRATCH.mkdir(exist_ok=True)
 
-from rzp import build, commands, publish, source, state, targets  # noqa: E402
+from rzp import build, commands, licenses, publish, source, state, targets  # noqa: E402
 from rzp.config import Config  # noqa: E402
 from rzp.util import Digest, Exit, PipelineError, RootLock, dump_json, is_safe_relpath, sha256_file, write_file  # noqa: E402
 
@@ -62,7 +62,8 @@ def fake_produce(cfg, run_dir, staging, plan, fingerprint, versions, *, use_wasm
     write_file(staging / 'manifest.json', dump_json({
         'schema_version': 1, 'component': 'rzwasi-wasm', 'repository': 'https://github.com/IndAlok/rzwasi', 'upstream_license': 'LGPL-3.0-only',
         **{k: plan[k] for k in ('rzwasi_ref', 'rzwasi_commit', 'upstream_rizin_version', 'rizin_version', 'rizin_commit')},
-        'jsdec_enabled': plan['jsdec'], 'dependencies': {}, 'toolchain': versions, 'optimization': {}, 'licensing': {},
+        'jsdec_enabled': plan['jsdec'], 'dependencies': {}, 'toolchain': versions, 'optimization': {},
+        'licensing': {'release_ready': True, 'unresolved': [], 'components': []},
         'wrapper_source_sha256': state.wrapper_sha256(cfg.root), 'build_fingerprint': fingerprint, 'built_at': str(time.time_ns()),
         'exported_rzweb_functions': ['rzweb_cmd'], 'source_package': {'path': name, 'bytes': archive.stat().st_size, 'sha256': digest},
         'verification': {'status': 'unverified' if skip_tests else 'verified'}, 'artifacts': state.inventory(staging)}))
@@ -80,6 +81,7 @@ class Tree(unittest.TestCase):
         for name in ('scripts', 'tests', 'examples'):
             (self.root / name).mkdir()
             (self.root / name / 'file').write_text(name)
+        (self.root / 'LICENSE').write_text('LGPL-3.0-only\n')
         (self.root / 'update-rzwasi.sh').write_text('#')
         self.upstream = self.base / 'rzwasi-remote'
         self.rizin = self.base / 'rizin-remote'
@@ -179,6 +181,8 @@ class CheckerTest(Tree):
             'gzip size': lambda: self.edit_manifest(lambda m: m['artifacts'][0].update(gzip_bytes=1)),
             'entry for': lambda: self.edit_manifest(lambda m: m['artifacts'][0].update(bytes='1')),
             'not verified': lambda: self.edit_manifest(lambda m: m['verification'].update(status='unverified')),
+            'unresolved licensing obligations': lambda: self.edit_manifest(lambda m: m['licensing'].update(release_ready=False)),
+            'manifest licensing fields are invalid': lambda: self.edit_manifest(lambda m: m.update(licensing={})),
             'schema': lambda: self.edit_manifest(lambda m: m.update(schema_version=2)),
             'not valid JSON': lambda: (dist / 'manifest.json').write_text('{'),
             'duplicate key': lambda: (dist / 'manifest.json').write_text('{"a":1,"a":2}'),
@@ -457,6 +461,27 @@ class PublishTest(Tree):
         self.fails(Exit.CHECKOUT, self.update, force=True, produce=editing)
         self.assertUntouched()
 
+    def test_unreleased_licensing_blocks_promotion(self):
+        def blocked(cfg, run, staging, *a, **kw):
+            r = fake_produce(cfg, run, staging, *a, **kw)
+            path = staging / 'manifest.json'
+            m = json.loads(path.read_text())
+            m['licensing'] = {'release_ready': False, 'unresolved': [{'id': 'x'}], 'components': []}
+            path.write_text(json.dumps(m))
+            return r
+        self.fails(Exit.PUBLISH, self.update, force=True, produce=blocked)
+        self.assertUntouched()
+
+        def mismatched(cfg, run, staging, *a, **kw):
+            r = fake_produce(cfg, run, staging, *a, **kw)
+            path = staging / 'manifest.json'
+            m = json.loads(path.read_text())
+            m['licensing'] = {'release_ready': True, 'unresolved': [{'id': 'x'}], 'components': []}
+            path.write_text(json.dumps(m))
+            return r
+        self.fails(Exit.PUBLISH, self.update, force=True, produce=mismatched)
+        self.assertUntouched()
+
     def test_tampered_staging_is_not_published(self):
         def tampering(cfg, run, staging, *a, **kw):
             r = fake_produce(cfg, run, staging, *a, **kw)
@@ -648,6 +673,31 @@ class BuildLogicTest(Tree):
             for old, new in (('int write_mode, int io_cache)', 'int io_cache, int write_mode)'), ('MAX_SESSIONS 8', 'MAX_SESSIONS 4')):
                 self.fails(Exit.UPSTREAM_CHANGED, abi, **{'patches/rzweb_session_api.c': text.replace(old, new)})
             self.fails(Exit.UPSTREAM_CHANGED, abi, **{'build.sh': script.replace('_rzweb_cmd,', '')})
+
+    def test_license_helpers(self):
+        self.assertEqual(licenses.select_license('zstd', 'BSD-3-Clause OR GPL-2.0-only'), 'BSD-3-Clause')
+        self.assertEqual(licenses.select_license('blake2', 'CC0-1.0 OR OpenSSL OR Apache-2.0'), 'CC0-1.0')
+        self.assertEqual(licenses.select_license('blake3', 'CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception'), 'CC0-1.0')
+        self.assertEqual(licenses.select_license('Emscripten JS runtime (rizin.js)', 'MIT OR NCSA'), 'MIT')
+        self.assertIsNone(licenses.select_license('zlib', 'Zlib'))
+        self.fails(Exit.UPSTREAM_CHANGED, licenses.select_license, 'unknown', 'MIT OR GPL-2.0-only')
+        sample = (
+            '// SPDX-FileCopyrightText: 2024 Example Dev <e@example.org>\r\n'
+            '/* Copyright © 2024 Another Dev */\n'
+            '/* Copyright 1998-2001 Karl Stenerud. All rights reserved. */\n'
+            'Copyright (c) <year> <owner>\n'
+        )
+        self.assertEqual(
+            licenses.extract_copyrights(sample),
+            {'2024 Example Dev <e@example.org>', 'Copyright © 2024 Another Dev', 'Copyright 1998-2001 Karl Stenerud. All rights reserved.'},
+        )
+        self.assertTrue(licenses.scan_untagged_copyleft('licensed under GPL-2.0-only'))
+        self.assertTrue(licenses.scan_untagged_copyleft('GNU General Public License as published by the FSF; version 2 of the License.'))
+        self.assertFalse(licenses.scan_untagged_copyleft('GNU General Public License version 2 or (at your option) any later version.'))
+        self.assertFalse(licenses.scan_untagged_copyleft('MIT License'))
+        isc = '/* Copyright (c) 2015 Nicholas Marriott <nicm@openbsd.org>\n * Permission to use, copy, modify, and distribute this software for any\n * purpose with or without fee is hereby granted */\n'
+        self.assertTrue(licenses.ISC_RE.search(isc))
+        self.assertEqual(licenses.extract_copyrights('Copyright 1995-2026 Mark Adler ";'), {'Copyright 1995-2026 Mark Adler'})
 
     def test_digest_is_unambiguous(self):
         self.assertNotEqual(Digest('d').add('ab').add('c').hexdigest(), Digest('d').add('a').add('bc').hexdigest())

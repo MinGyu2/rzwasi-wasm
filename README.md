@@ -6,9 +6,11 @@ engine for the browser, from [IndAlok/rzwasi](https://github.com/IndAlok/rzwasi)
 dependencies. It runs in module Workers and in Node, on one thread, without
 SharedArrayBuffer or COOP/COEP headers.
 
-**Do not distribute `dist/` yet.** The stock Rizin build links GPL-2.0-only
-files together with GPL-3.0-or-later, LGPL-3.0-only and Apache-2.0 code. See
-[Licensing](#licensing).
+**Licensing status.** Rizin is built with `-Duse_gpl=false` (omitting the QNX
+remote IO/debug plugins and the GNU binutils-derived ARC, CRIS, Lanai and Z80
+plugins) to avoid GPL-2.0-only incompatibilities. Builds fail and cannot be
+published if `licensing.release_ready` is not `true` or `licensing.unresolved`
+is non-empty. See [Licensing](#licensing) for distribution obligations.
 
 ## Use in a page
 
@@ -263,13 +265,17 @@ manifest too. Keep a trusted copy of the manifest hash if that matters.
 
 ### Changes to upstream
 
-The checkout in `rzwasi/` stays clean. A disposable copy gets two patches.
+The checkout in `rzwasi/` stays clean. A disposable copy gets three patches.
 
 - `0001-link-es-module-factory.patch` changes the link settings from a classic
   script to an ES module with a factory function.
 - `0002-session-console-isolation.patch` fixes upstream bugs that show up with
   two open sessions: the second one could not open a file, and closing the newer
   one left the older one using freed memory.
+- `0003-disable-gpl-plugins.patch` passes `-Duse_gpl=false` to Rizin's Meson
+  configuration, excluding the QNX remote debugger/IO plugins and the
+  binutils-derived ARC, CRIS, Lanai and Z80 plugins so no GPL-2.0-only code is
+  linked into `rizin.wasm`.
 
 `locks/abi.json` holds the expected C signatures. A build stops with 14 when
 upstream changes them.
@@ -280,23 +286,77 @@ An atomic local swap does not make several HTTP requests consistent. Put each
 release under an immutable, versioned path such as `/engines/<fingerprint>/`,
 serve `rizin.wasm` as `application/wasm`, and switch the import last.
 
+Deploy the matching corresponding-source archive alongside `dist/` so users can
+download it from the same place at no extra charge, and replace it on every
+rebuild:
+
+```text
+/rzwasi/
+├── dist/
+│   ├── rizin.wasm
+│   ├── rizin.js
+│   ├── index.mjs
+│   ├── LICENSE
+│   ├── RIZIN_LICENSE
+│   ├── THIRD_PARTY_LICENSES.txt
+│   ├── SOURCE.md
+│   ├── manifest.json
+│   └── licenses/
+└── sources/
+    └── rzwasi-wasm-source-....tar.xz
+```
+
+Before uploading, enforce the release gate:
+
+```js
+if (
+  manifest.licensing.release_ready !== true ||
+  manifest.licensing.unresolved.length !== 0
+) {
+  throw new Error('Unresolved licensing obligations')
+}
+```
+
 `rizin.wasm` is larger than the 25 MiB limit for one Cloudflare Workers static
 asset. Use object storage or another host and pass `wasmUrl`. Without the
 `wasm-opt` pass the file is also close to GitHub's 50 MiB warning.
 
 ## Licensing
 
-rzwasi declares LGPL-3.0-only, but the engine contains many components.
-`dist/THIRD_PARTY_LICENSES.txt` and `components` in the manifest name each one
-with its licence and the linked objects that show it is included.
+Original files in this repository (`update-rzwasi.sh`, `scripts/`, `patches/`,
+`locks/`, `js/`, `examples/`, `tests/`, `README.md`, `LICENSE`) are licensed
+under `LGPL-3.0-only` (see [LICENSE](./LICENSE)), matching upstream
+`IndAlok/rzwasi` (`LGPL-3.0-only`).
 
-There is one unresolved problem, recorded under `licensing` in the manifest.
-Rizin's default configuration links GPL-2.0-only files (the QNX debugger library
-and the Lanai disassembler header). GPL-2.0-only cannot be combined with
-GPL-3.0-or-later, LGPL-3.0-only or Apache-2.0 code in one distributed binary.
-Rizin's Meson option `use_gpl=false` leaves them out, along with the ARC, CRIS,
-Lanai and Z80 plugins. That changes the stock feature set, so it is not applied
-here. This is an engineering audit, not legal advice.
+Built artifacts combine Rizin and third-party components.
+`dist/THIRD_PARTY_LICENSES.txt`, `dist/licenses/components.json`, and
+`licensing` in `dist/manifest.json` record every linked component, its license,
+its explicit license election when upstream offers `OR` alternatives (`blake2`:
+`CC0-1.0`, `blake3`: `CC0-1.0`, `zstd`: `BSD-3-Clause`, Emscripten JS runtime:
+`MIT`), and the linked objects that prove inclusion.
+
+`0003-disable-gpl-plugins.patch` builds Rizin with `-Duse_gpl=false`, removing
+the GPL-2.0-only QNX remote debugger/IO plugins and the ARC, CRIS, Lanai and Z80
+GNU plugins. `build.py` verifies `WITH_GPL 0` in `rz_userconf.h`, and the
+pipeline refuses to publish (and `--check` reports drift) unless
+`licensing.release_ready === true` and `licensing.unresolved.length === 0`.
+`tests/smoke-rzwasi.mjs` enforces the same gate.
+
+Upstream REUSE license files that keep placeholder text (for example
+`capstone-next`'s `LICENSE_BSD_3_CLAUSE.txt` and `libdemangle`'s `MIT.txt`) and
+generic files in `licenses/spdx/` are preserved verbatim; actual copyright
+holders extracted from linked source files are listed in
+`dist/THIRD_PARTY_LICENSES.txt` and `dist/licenses/components.json`. Any linked
+files without an `SPDX-License-Identifier` tag are listed under `untagged_paths`
+in `dist/licenses/components.json` and scanned for copyleft text.
+
+**Commercial or closed web services.** Under LGPL-3.0 Section 4 (and LGPL-2.1
+Section 6 for `libmspack` and `librz/hash/algorithms/sm3`), you may combine the
+engine with a proprietary web service if you display the required license
+notices, offer the matching corresponding source (including modifications) at no
+further charge, preserve replaceability/relinkability (such as via
+`initRzwasi({ wasmUrl })`), and do not forbid reverse engineering needed to debug
+library modifications. This is an engineering audit, not legal advice.
 
 `sources/` holds the complete corresponding source of each release as one
 archive, which the pipeline itself builds from. `dist/SOURCE.md` explains what to

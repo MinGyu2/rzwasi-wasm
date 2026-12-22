@@ -228,7 +228,7 @@ def assemble_package(cfg, plan, dest, scratch):
         shutil.copytree(src, dst, symlinks=True) if src.is_dir() else shutil.copy2(src, dst)
     packaging = dest / 'packaging'
     packaging.mkdir()
-    for top in ('update-rzwasi.sh', 'README.md', 'scripts', 'patches', 'locks', 'js', 'examples', 'tests'):
+    for top in ('LICENSE', 'update-rzwasi.sh', 'README.md', 'scripts', 'patches', 'locks', 'js', 'examples', 'tests'):
         src = cfg.root / top
         if src.is_dir():
             shutil.copytree(src, packaging / top, symlinks=True, ignore=shutil.ignore_patterns('__pycache__'))

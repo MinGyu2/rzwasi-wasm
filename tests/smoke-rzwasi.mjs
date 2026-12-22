@@ -15,7 +15,7 @@ const report = createReporter((line) => console.log(line))
 const { test, note, state } = report
 const url = (name) => pathToFileURL(join(dist, name))
 const REQUIRED = ['rizin.js', 'rizin.wasm', 'index.mjs', 'index.d.ts', 'index.d.mts', 'build-info.mjs', 'package.json', 'VERSION', 'LICENSE',
-  'RIZIN_LICENSE', 'THIRD_PARTY_LICENSES.txt', 'SOURCE.md', 'licenses/GPL-3.0.txt', 'licenses/LGPL-3.0.txt', 'manifest.json']
+  'RIZIN_LICENSE', 'THIRD_PARTY_LICENSES.txt', 'SOURCE.md', 'licenses/GPL-3.0.txt', 'licenses/LGPL-3.0.txt', 'licenses/components.json', 'manifest.json']
 
 console.log(`Node ${process.version}, ${dist}`)
 const manifest = JSON.parse(await readFile(join(dist, 'manifest.json'), 'utf8'))
@@ -45,6 +45,24 @@ await test('metadata agrees across files', async () => {
   assert(pkg.type === 'module' && !pkg.dependencies, 'package.json')
   assert((await text('licenses/GPL-3.0.txt')).includes('END OF TERMS AND CONDITIONS'), 'GPL text')
   assert((await text('licenses/LGPL-3.0.txt')).includes('GNU LESSER GENERAL PUBLIC LICENSE'), 'LGPL text')
+})
+
+await test('licensing release gate passes and multi-licensed choices are recorded', async () => {
+  if (manifest.licensing?.release_ready !== true || !Array.isArray(manifest.licensing?.unresolved) || manifest.licensing.unresolved.length !== 0) {
+    throw new Error('Unresolved licensing obligations')
+  }
+  const components = JSON.parse(await readFile(join(dist, 'licenses/components.json'), 'utf8'))
+  assert.equal(components.unresolved, [], 'components.json unresolved')
+  for (const c of manifest.licensing.components) {
+    if (c.spdx.includes(' OR ')) {
+      const choices = c.spdx.split(' OR ').map((s) => s.trim())
+      assert(choices.includes(c.selected_spdx), `${c.name} lacks valid selected_spdx`)
+    }
+  }
+  const spdxFiles = await readdir(join(dist, 'licenses/spdx'))
+  assert(!spdxFiles.includes('GPL-2.0-only.txt'), 'GPL-2.0-only.txt should not be shipped as an active SPDX license')
+  assert(manifest.build?.use_gpl === false, 'build.use_gpl must be false')
+  note(`${manifest.licensing.components.length} components, release_ready=true`)
 })
 
 await test('glue is a browser-safe ES module', async () => {

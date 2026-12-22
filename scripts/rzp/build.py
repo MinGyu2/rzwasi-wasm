@@ -101,6 +101,10 @@ def compile_engine(cfg, run_dir, plan):
     command = confined(cfg, run_dir, ['ninja', '-C', tree / 'build-wasm', '-t', 'commands', 'binrz/rizin/rizin.js'],
                        code=Exit.BUILD).stdout.decode().rstrip().splitlines()[-1]
     facts = link_facts(build_log.read_text(errors='replace'), command)
+    userconf = confined(cfg, run_dir, ['cat', tree / 'build-wasm/rz_userconf.h'], code=Exit.UPSTREAM_CHANGED).stdout.decode(errors='replace')
+    if not re.search(r'^#define\s+WITH_GPL\s+0$', userconf, re.M):
+        raise PipelineError(Exit.UPSTREAM_CHANGED, 'build did not disable GPL plugins (WITH_GPL is not 0 in rz_userconf.h)')
+    facts['use_gpl'] = False
     confined(cfg, run_dir, ['python3', '-I', '-B', cfg.root / 'scripts/pipeline.py', 'audit', tree, run_dir / 'audit.json'],
              code=Exit.UPSTREAM_CHANGED, what='licence audit')
     changes = package / 'modifications'
@@ -152,19 +156,36 @@ def license_payload(cfg, staging, package, audit):
     lic = staging / 'licenses'
     (lic / 'components').mkdir(parents=True)
     (lic / 'spdx').mkdir()
-    shutil.copyfile(sources / 'rzwasi/LICENSE', staging / 'LICENSE')
+    shutil.copyfile(package / 'packaging/LICENSE', staging / 'LICENSE')
     shutil.copyfile(rizin / 'COPYING', lic / 'GPL-3.0.txt')
     shutil.copyfile(rizin / 'COPYING.LESSER', lic / 'LGPL-3.0.txt')
     for f, needle in (('GPL-3.0.txt', 'END OF TERMS AND CONDITIONS'), ('LGPL-3.0.txt', 'GNU LESSER GENERAL PUBLIC LICENSE')):
         if needle not in (lic / f).read_text():
             raise PipelineError(Exit.UPSTREAM_CHANGED, f'Rizin no longer ships the full text of {f}')
-    used = {t for c in audit['components'] for t in re.split(r' AND | OR | WITH |[()]', c['spdx'])}
+    used = {t for c in audit['components'] for t in re.split(r' AND | OR | WITH |[()]', c.get('selected_spdx') or c['spdx'])}
     for f in sorted((rizin / 'LICENSES').glob('*.txt')):
         if f.stem in used:
             shutil.copyfile(f, lic / 'spdx' / f.name)
     notices = ['Third-party components inside rizin.wasm and rizin.js', '=' * 53, '',
-               'Determined from the linker map of this exact build. Machine-readable', 'version: licenses/components.json', '']
-    notices += [f'- {c["name"]}: {c["spdx"]}\n    evidence: {c["evidence"]}' for c in audit['components']]
+               'Determined from the linker map of this exact build. Machine-readable', 'version: licenses/components.json', '',
+               'Upstream rzwasi is licensed under LGPL-3.0-only (as is this rzwasi-wasm',
+               'repository; see LICENSE and licenses/LGPL-3.0.txt).', '']
+    for c in audit['components']:
+        line = f'- {c["name"]}: {c["spdx"]}'
+        if c.get('selected_spdx'):
+            line += f'\n    selected: {c["selected_spdx"]}'
+        notices.append(f'{line}\n    evidence: {c["evidence"]}')
+    notices += ['', 'License obligations and template note', '-' * 35,
+                'LGPL-3.0-only (Section 4) and LGPL-2.1-only (Section 6, e.g. libmspack and',
+                'librz/hash/algorithms/sm3) allow use in larger applications provided you:',
+                '  - disclose the use of those libraries and include these license notices,',
+                '  - offer the corresponding source (including modifications) at no extra charge,',
+                '  - keep the engine replaceable/relinkable (e.g. via initRzwasi({ wasmUrl })),',
+                '  - do not prohibit reverse engineering needed to debug library modifications.',
+                'Generic SPDX texts in licenses/spdx/ are unmodified reference texts from Rizin.',
+                'Where an upstream REUSE license file retains template placeholders (<year>,',
+                '<owner>, <copyright holders>), the file is preserved verbatim below and actual',
+                'copyright notices extracted from linked source files are listed in this notice.']
     if audit['unresolved']:
         notices += ['', 'UNRESOLVED OBLIGATIONS', '-' * 22, 'This build must not be distributed until these are resolved:', '']
         notices += [f'* {u["problem"]}\n  Remedy: {u["remedy"]}\n  Files: {", ".join(u["files"])}' for u in audit['unresolved']]
@@ -172,16 +193,27 @@ def license_payload(cfg, staging, package, audit):
     for spdx, names in audit['holders'].items():
         if names:
             notices += ['', f'[{spdx}]'] + [f'  {n}' for n in names]
+    component_holders = audit.get('component_holders', {})
+    template_components = [n for n in sorted(component_holders) if n != 'rizin' and component_holders[n]]
+    if template_components:
+        notices += ['', 'Copyright notices extracted from linked subproject files', '-' * 56]
+        for comp in template_components:
+            notices += ['', f'[{comp}]'] + [f'  {h}' for h in component_holders[comp]]
     for name, path in audit['license_texts'].items():
         path = local(path)
         files = sorted(p for p in path.iterdir() if p.is_file()) if path.is_dir() else [path]
         for f in files:
             text = f.read_text(errors='replace')
             if f.suffix == '.c':  # no separate licence file upstream: keep the notice block
-                text = text[text.index('/***'):text.index('*/', text.index('/***')) + 2] + '\n'
+                start = text.index('/***') if '/***' in text else text.rindex('/*', 0, text.index('Copyright'))
+                text = text[start:text.index('*/', start) + 2] + '\n'
             safe = re.sub(r'[^A-Za-z0-9._-]+', '-', name).strip('-') + ('' if len(files) == 1 else f'-{re.sub(r"[^A-Za-z0-9._-]+", "-", f.stem)}')
             write_file(lic / 'components' / f'{safe}.txt', text)
-            notices += ['', '=' * 78, f'{name} ({f.name})', '=' * 78, '', text.rstrip()]
+            notices += ['', '=' * 78, f'{name} ({f.name})', '=' * 78, '']
+            if any(marker in text.lower() for marker in licenses.TEMPLATE_MARKERS):
+                notices += ['[Note: Upstream text retained verbatim with placeholder(s). See extracted',
+                            'copyright notices above for the actual copyright holders in linked files.]', '']
+            notices.append(text.rstrip())
     write_file(staging / 'THIRD_PARTY_LICENSES.txt', '\n'.join(notices) + '\n')
     rizin_spdx = next(c['spdx'] for c in audit['components'] if c['name'] == 'rizin')
     write_file(staging / 'RIZIN_LICENSE', (
@@ -189,7 +221,9 @@ def license_payload(cfg, staging, package, audit):
         '(LGPL-3.0-only), with parts under other licences. The files linked into this\n'
         f'build carry: {rizin_spdx}.\nSee THIRD_PARTY_LICENSES.txt.\n\n{"=" * 78}\nCOPYING.LESSER\n{"=" * 78}\n\n'
         + (rizin / 'COPYING.LESSER').read_text() + f'\n{"=" * 78}\nCOPYING\n{"=" * 78}\n\n' + (rizin / 'COPYING').read_text()))
-    write_file(lic / 'components.json', dump_json({k: audit[k] for k in ('components', 'unresolved', 'linked_objects', 'untagged_files')}))
+    write_file(lic / 'components.json', dump_json({
+        k: audit.get(k, {} if k in ('untagged_paths', 'component_holders') else [])
+        for k in ('components', 'unresolved', 'linked_objects', 'untagged_files', 'untagged_paths', 'component_holders')}))
 
 
 def write_stage(cfg, staging, engine, wasm, plan, exports, audit, package, archive_name):
@@ -217,8 +251,8 @@ def write_stage(cfg, staging, engine, wasm, plan, exports, audit, package, archi
             '.': {'types': './index.d.ts', 'default': './index.mjs'}, './index.mjs': {'types': './index.d.mts', 'default': './index.mjs'},
             './rizin.js': './rizin.js', './rizin.wasm': './rizin.wasm', './manifest.json': './manifest.json', './package.json': './package.json'}}))
     text = (cfg.root / 'scripts/SOURCE.template.md').read_text()
-    for key, value in {**plan['settings'], 'ARCHIVE': archive_name, 'RZWASI_COMMIT': plan['rzwasi_commit'],
-                       'RIZIN_COMMIT': plan['rizin_commit'], 'REPOSITORY': REPOSITORY}.items():
+    for key, value in {**plan['settings'], 'ARCHIVE': archive_name, 'ARCHIVE_BASENAME': Path(archive_name).name,
+                       'RZWASI_COMMIT': plan['rzwasi_commit'], 'RIZIN_COMMIT': plan['rizin_commit'], 'REPOSITORY': REPOSITORY}.items():
         text = text.replace(f'@{key}@', str(value))
     if left := re.search(r'@[A-Z_]+@', text):
         raise PipelineError(Exit.INTERNAL, f'SOURCE.template.md has an unknown placeholder {left.group()}')
@@ -282,6 +316,9 @@ def produce(cfg, run_dir, staging, plan, fingerprint, versions, *, use_wasm_opt,
     exports = read_abi(cfg, plan['rzwasi_commit'])
     engine, facts, seconds = compile_engine(cfg, run_dir, plan)
     audit = read_json(run_dir / 'audit.json')
+    if not skip_tests and audit['unresolved']:
+        problems = '; '.join(u['problem'] for u in audit['unresolved'])
+        raise PipelineError(Exit.PUBLISH, f'refusing to publish build with unresolved licensing obligations: {problems}')
     package = run_dir / 'build/package'
 
     # Name the package after its content, so older releases keep theirs.
