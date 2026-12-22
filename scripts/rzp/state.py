@@ -10,7 +10,7 @@ from .util import Digest, Exit, PipelineError, gzip_size, is_safe_relpath, read_
 # Independent of any manifest: a release without these is broken by definition.
 REQUIRED_FILES = (
     'rizin.js', 'rizin.wasm', 'index.mjs', 'index.d.ts', 'index.d.mts', 'build-info.mjs', 'package.json',
-    'VERSION', 'LICENSE', 'RIZIN_LICENSE', 'THIRD_PARTY_LICENSES.txt', 'SOURCE.md',
+    'VERSION', 'LICENSE', 'RIZIN_LICENSE', 'THIRD_PARTY_LICENSES.txt', 'SOURCE.md', 'MODIFICATIONS.md',
     'licenses/GPL-3.0.txt', 'licenses/LGPL-3.0.txt', 'licenses/components.json',
 )
 HEX64 = re.compile(r'^[0-9a-f]{64}$')

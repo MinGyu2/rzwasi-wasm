@@ -186,6 +186,11 @@ file itself pulls in the `esnext.disposable` library, so `lib` needs no change.
 `locateFile`, which wins over `rizin.wasm` next to `index.mjs`. Relative URLs
 resolve against `index.mjs`, not the page. The build has no other sidecar.
 
+**Replacing the engine.** `initRzwasi({ glueUrl })` loads another `rizin.js`, with
+`rizin.wasm` from the same directory unless one of the options above names it.
+The LGPL gives users the right to run their own build, so a service should offer
+this as a setting. `dist/SOURCE.md` describes the steps and the precautions.
+
 **Sessions.** A runtime has 8 slots. Every open copies the bytes to a private
 path in the in-memory file system, so two sessions can use the same name.
 Files open read-only with Rizin's I/O cache on. Opening another file replaces
@@ -300,6 +305,7 @@ rebuild:
 │   ├── RIZIN_LICENSE
 │   ├── THIRD_PARTY_LICENSES.txt
 │   ├── SOURCE.md
+│   ├── MODIFICATIONS.md
 │   ├── manifest.json
 │   └── licenses/
 └── sources/
@@ -359,9 +365,14 @@ linked external subproject. Any linked files without an
 Section 6 for `libmspack` and `librz/hash/algorithms/sm3`), you may combine the
 engine with a proprietary web service if you display the required license
 notices, offer the matching corresponding source (including modifications) at no
-further charge, preserve replaceability/relinkability (such as via
-`initRzwasi({ wasmUrl })`), and do not forbid reverse engineering needed to debug
+further charge, let users replace the engine (such as via
+`initRzwasi({ glueUrl })`), and do not forbid reverse engineering needed to debug
 library modifications. This is an engineering audit, not legal advice.
+
+`dist/MODIFICATIONS.md` states what was changed in rzwasi and Rizin, and when. It
+is generated from the `Date:` line of each patch, the date of the rzwasi commit
+and the diff of the Rizin tree. The build stops if a patch has no date or if a
+file under LGPL-2.1 is modified, because that license wants a notice in the file.
 
 `sources/` holds the complete corresponding source of each release as one
 archive, which the pipeline itself builds from. `dist/SOURCE.md` explains what to

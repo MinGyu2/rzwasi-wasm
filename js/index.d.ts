@@ -11,6 +11,12 @@
 export type Address = number | bigint | string
 
 export interface InitOptions {
+  /**
+   * URL of a replacement for rizin.js, such as a user's own build of the engine. Relative values
+   * resolve against index.mjs. rizin.wasm is then taken from the same directory unless another
+   * option names it. It runs as code of the page, so take it from the user, never from a link.
+   */
+  glueUrl?: string | URL
   /** Exact WASM bytes. Wins over every URL option. Views keep offset and length. */
   wasmBinary?: Uint8Array | ArrayBuffer
   /** Explicit WASM URL. Relative values resolve against index.mjs. */

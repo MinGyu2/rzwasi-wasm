@@ -19,7 +19,7 @@ const consumer = (specifier) => `
 import { initRzwasi, RzwasiError, LIMITS } from '${specifier}'
 import type { Address, CfgEdge, FunctionCfg, FunctionInfo, InitOptions, RuntimeInfo, RzwasiRuntime, RzwasiSession, Xref } from '${specifier}'
 
-const options: InitOptions = { wasmBinary: new Uint8Array(4), wasmUrl: new URL('https://example.org/x'), locateFile: (p, prefix) => prefix + p, onStdout: (l) => l.length }
+const options: InitOptions = { wasmBinary: new Uint8Array(4), wasmUrl: new URL('https://example.org/x'), glueUrl: './own/rizin.js', locateFile: (p, prefix) => prefix + p, onStdout: (l) => l.length }
 const rt: RzwasiRuntime = await initRzwasi(options)
 const info: RuntimeInfo = rt.info()
 const sha: string = info.rizinCommit

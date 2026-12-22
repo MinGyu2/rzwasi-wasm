@@ -264,6 +264,7 @@ function wasmLocation(options) {
     if (typeof located !== 'string' || located === '') fail('INVALID_OPTION', 'locateFile must return a nonempty string')
     return resolveUrl(located, 'locateFile result')
   }
+  if (options.glueUrl !== undefined) return new URL('./rizin.wasm', resolveUrl(options.glueUrl, 'glueUrl'))
   return new URL('./rizin.wasm', import.meta.url)
 }
 
@@ -289,11 +290,11 @@ async function instantiate(options, imports) {
 
 function checkOptions(options) {
   if (options === null || typeof options !== 'object') fail('INVALID_OPTION', 'options must be an object')
-  const { wasmUrl, wasmBinary, locateFile, onStdout, onStderr } = options
+  const { glueUrl, wasmUrl, wasmBinary, locateFile, onStdout, onStderr } = options
   for (const [name, fn] of Object.entries({ locateFile, onStdout, onStderr })) {
     if (fn !== undefined && typeof fn !== 'function') fail('INVALID_OPTION', `${name} must be a function`)
   }
-  return { wasmUrl, wasmBinary, locateFile, onStdout, onStderr }
+  return { glueUrl, wasmUrl, wasmBinary, locateFile, onStdout, onStderr }
 }
 
 /**
@@ -343,7 +344,8 @@ export async function initRzwasi(options = {}) {
 
   let module
   try {
-    const { default: createRizin } = await import('./rizin.js')
+    const { default: createRizin } = opts.glueUrl === undefined ? await import('./rizin.js')
+      : await import(/* webpackIgnore: true */ /* @vite-ignore */ resolveUrl(opts.glueUrl, 'glueUrl').href)
     module = await Promise.race([createRizin(moduleArg), loadFailure])
   } catch (cause) {
     if (cause instanceof RzwasiError) throw cause

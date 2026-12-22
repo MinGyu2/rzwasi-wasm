@@ -34,6 +34,7 @@ for as long as the binaries are offered (for example, deploy both `dist/` and
     │   ├── RIZIN_LICENSE
     │   ├── THIRD_PARTY_LICENSES.txt
     │   ├── SOURCE.md
+    │   ├── MODIFICATIONS.md
     │   ├── manifest.json
     │   └── licenses/
     └── sources/
@@ -41,8 +42,13 @@ for as long as the binaries are offered (for example, deploy both `dist/` and
 
 Replace the archive whenever `dist/` is rebuilt. A link to the upstream
 repositories is not a substitute, because the build applies local patches and
-pinned dependencies. Keep `LICENSE`, `RIZIN_LICENSE`, `THIRD_PARTY_LICENSES.txt`
-and `licenses/` with the binaries.
+pinned dependencies. Keep `LICENSE`, `RIZIN_LICENSE`, `THIRD_PARTY_LICENSES.txt`,
+`MODIFICATIONS.md` and `licenses/` with the binaries, and link to them and to the
+archive from a place your users can find.
+
+`rizin.wasm` also contains libmspack, which is under LGPL-2.1-only. The archive
+holds it on its own, not combined with other code, in
+`sources/rizin/subprojects/libmspack`.
 
 The release pipeline blocks publishing unless `manifest.json` records
 `licensing.release_ready === true` and `licensing.unresolved.length === 0`.
@@ -71,11 +77,22 @@ web application requires that you:
 - offer the corresponding source archive above (including any modifications you
   make to the library) at no further charge,
 - preserve the ability for users to replace or relink the library with a
-  modified version (`index.mjs` loads any engine keeping the exports listed in
-  `build-info.mjs`, and `initRzwasi({ wasmUrl })` accepts a replacement URL;
-  nothing checks signatures or hashes at run time), and
-- do not forbid reverse engineering in your terms where needed to debug
-  modifications to the LGPL library.
+  modified version, and tell them how (see below), and
+- do not forbid modification of the library, or reverse engineering needed to
+  debug such modifications, in your terms.
 
-To rebuild a modified engine, edit `sources/`, run `rebuild.sh`, and replace
-`rizin.js` and `rizin.wasm`.
+## Replacing the engine
+
+1. Unpack the archive, edit `sources/` and run `rebuild.sh` as shown above.
+2. Host the new `rizin.js` and `rizin.wasm` together. Another origin has to allow
+   CORS and serve `rizin.js` with a JavaScript MIME type.
+3. Load them with `initRzwasi({ glueUrl: 'https://example.org/own/rizin.js' })`,
+   or put them in place of the files in `dist/`.
+
+`index.mjs` accepts every engine that keeps the exports listed in
+`build-info.mjs`. Nothing checks signatures or hashes at run time.
+
+A web service has to pass such a URL on from its users, for example from a
+setting, and its Content Security Policy must allow that origin in `script-src`
+and `connect-src`. The replacement runs as code of the page: use only a URL that
+the user entered, never one from a link or from another user.

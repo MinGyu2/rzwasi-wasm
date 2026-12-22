@@ -2,7 +2,7 @@
 // Usage: node tests/smoke-rzwasi.mjs [release-directory]   (default: ../dist)
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -15,7 +15,7 @@ const report = createReporter((line) => console.log(line))
 const { test, note, state } = report
 const url = (name) => pathToFileURL(join(dist, name))
 const REQUIRED = ['rizin.js', 'rizin.wasm', 'index.mjs', 'index.d.ts', 'index.d.mts', 'build-info.mjs', 'package.json', 'VERSION', 'LICENSE',
-  'RIZIN_LICENSE', 'THIRD_PARTY_LICENSES.txt', 'SOURCE.md', 'licenses/GPL-3.0.txt', 'licenses/LGPL-3.0.txt', 'licenses/components.json', 'manifest.json']
+  'RIZIN_LICENSE', 'THIRD_PARTY_LICENSES.txt', 'SOURCE.md', 'MODIFICATIONS.md', 'licenses/GPL-3.0.txt', 'licenses/LGPL-3.0.txt', 'licenses/components.json', 'manifest.json']
 
 console.log(`Node ${process.version}, ${dist}`)
 const manifest = JSON.parse(await readFile(join(dist, 'manifest.json'), 'utf8'))
@@ -128,6 +128,37 @@ await test('WASM location: sibling, wasmUrl, locateFile, precedence, failures', 
   assert.equal(await version({ wasmBinary: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.length), wasmUrl: './missing' }), manifest.rizin_version, 'ArrayBuffer beats wasmUrl')
   await assert.rejects('LOAD_FAILED', api.initRzwasi({ wasmUrl: './missing.wasm' }), 'missing file')
   await assert.rejects('INVALID_OPTION', api.initRzwasi({ locateFile: () => 3 }), 'locateFile result')
+})
+
+await test('a user can replace rizin.js and rizin.wasm', async () => {
+  const scratch = process.env.RZWASI_SCRATCH ?? join(here, '../.tmp')
+  await mkdir(scratch, { recursive: true })
+  const own = await mkdtemp(join(scratch, 'replacement-'))
+  try {
+    const glue = await readFile(join(dist, 'rizin.js'), 'utf8')
+    await writeFile(join(own, 'package.json'), '{"type":"module"}')
+    await writeFile(join(own, 'rizin.js'), `${glue}\nglobalThis.rzwasiReplaced = (globalThis.rzwasiReplaced ?? 0) + 1\n`)
+    const glueUrl = pathToFileURL(join(own, 'rizin.js'))
+    await assert.rejects('LOAD_FAILED', api.initRzwasi({ glueUrl }), 'no rizin.wasm next to the replacement')
+    await copyFile(join(dist, 'rizin.wasm'), join(own, 'rizin.wasm'))
+    const session = (await api.initRzwasi({ glueUrl })).createSession()
+    session.openBytes('/work/own', Uint8Array.of(0x90, 0xc3))
+    assert.equal(session.cmd('p8 2').trim(), '90c3', 'command in the replaced engine')
+    session.close()
+    assert.equal(globalThis.rzwasiReplaced, 1, 'replacement was loaded')
+    await api.initRzwasi({ glueUrl: glueUrl.href, wasmBinary: wasm })
+    await assert.rejects('INVALID_OPTION', api.initRzwasi({ glueUrl: 'http://[' }), 'glueUrl')
+    await assert.rejects('LOAD_FAILED', api.initRzwasi({ glueUrl: './missing.js' }), 'missing replacement')
+  } finally {
+    await rm(own, { recursive: true, force: true })
+  }
+})
+
+await test('modification notices are dated and complete', async () => {
+  const text = await readFile(join(dist, 'MODIFICATIONS.md'), 'utf8')
+  for (const patch of manifest.build.patches) assert(new RegExp(`^### ${patch}\\n\\nDate: \\d{4}-\\d{2}-\\d{2}$`, 'm').test(text), `${patch} has no dated notice`)
+  assert(text.includes(manifest.rzwasi_commit) && text.includes(manifest.rizin_commit), 'commits')
+  assert(/Rizin.* is modified.*\d{4}-\d{2}-\d{2}/s.test(text) && text.includes('- librz/cons/cons.c\n'), 'changes to Rizin')
 })
 
 await test('imports from outside any package, without touching the host process', async () => {

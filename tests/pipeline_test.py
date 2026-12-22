@@ -732,6 +732,23 @@ class BuildLogicTest(Tree):
         (sub / 'sub/LICENSE').write_text('top')
         self.assertEqual(licenses.discover_nested_licenses(sub, ['sub/a.c'], 'fake-sub', 'LICENSE'), [])
 
+    def test_modification_notice(self):
+        plan = {'rzwasi_commit': 'a' * 40, 'rizin_commit': 'b' * 40, 'rizin_version': '0.9.1'}
+        patch = 'Change a thing.\n\nDate: 2026-01-02\n\nWhy.\n\ndiff --git a/build.sh b/build.sh\n--- a/build.sh\n+++ b/build.sh\n@@ -1 +1 @@\n-a\n+b\n'
+        diff = '--- package/sources/rizin/librz/x.c\n+++ work/rzwasi/.rizin-src/librz/x.c\n@@ -1 +1 @@\n-a\n+b\n'
+
+        def notice(patches=None, original='SPDX-License-Identifier: LGPL-3.0-only', diff=diff):
+            return build.modification_notice(plan, '2025-12-31', patches or {'0001-a.patch': patch}, diff, lambda _: original)
+        text = notice()
+        self.assertIn('### 0001-a.patch\n\nDate: 2026-01-02\n\nChange a thing.\n\n- build.sh\n', text)
+        self.assertIn('dated 2025-12-31', text)
+        self.assertIn('- librz/x.c\n', text)
+        self.assertIn('0002-b.patch', self.fails(Exit.INTERNAL, notice, {'0002-b.patch': patch.replace('Date: ', 'On ')}))
+        self.assertIn('librz/x.c', self.fails(Exit.UPSTREAM_CHANGED, notice, original='SPDX-License-Identifier: LGPL-2.1-only'))
+        self.fails(Exit.UPSTREAM_CHANGED, notice, diff=diff.replace('librz/', 'subprojects/libmspack/'))
+        for path in sorted((PROJECT / 'patches').glob('*.patch')):
+            notice({path.name: path.read_text()})
+
     def test_embedded_components_are_still_audited(self):
         from unittest import mock
 

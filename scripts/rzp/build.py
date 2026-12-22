@@ -83,6 +83,36 @@ def link_facts(log_text, command):
             'undefined_symbols': {'rizin.js': [], 'unshipped tools': sorted({s for v in undefined.values() for s in v})}}
 
 
+def modification_notice(plan, rzwasi_date, patches, diff, original):
+    """
+    The dated notice that GPL-3.0 section 5(a) asks for. `patches` maps names to texts, `diff` holds
+    the changes to the Rizin tree and `original(path)` returns the pristine text of one of its files.
+    """
+    lines = ['# Modifications', '', 'The engine in this release is not the original rzwasi or Rizin. The source archive named in',
+             'SOURCE.md holds the original sources, the patches and, in `modifications/`, the complete diff of',
+             'the Rizin tree as it was compiled.', '', '## rzwasi, modified by rzwasi-wasm', '',
+             f'Original: {REPOSITORY}, commit {plan["rzwasi_commit"]}', '']
+    for name, text in sorted(patches.items()):
+        head, _, body = text.partition('\ndiff --git ')
+        summary, _, rest = head.partition('\n')
+        dated = re.search(r'^Date: (\d{4}-\d{2}-\d{2})$', rest, re.M)
+        if not dated:
+            raise PipelineError(Exit.INTERNAL, f'patches/{name} has no "Date: YYYY-MM-DD" line')
+        files = re.findall(r'^\+\+\+ b/(\S+)$', body, re.M)
+        lines += [f'### {name}', '', f'Date: {dated.group(1)}', '', summary, '', *(f'- {f}' for f in files), '']
+    changed = [f.partition('/.rizin-src/')[2] for f in re.findall(r'^\+\+\+ (\S+)', diff, re.M)]
+    # LGPL-2.1 section 2(b) wants a notice inside each changed file, which nothing here adds.
+    if bad := [f for f in changed if '/libmspack/' in f or 'LGPL-2.1' in original(f)]:
+        raise PipelineError(Exit.UPSTREAM_CHANGED, f'the build now modifies LGPL-2.1 files: {", ".join(bad)}; add dated notices to them')
+    return '\n'.join([
+        *lines, '## Rizin and its subprojects, modified by the rzwasi build', '',
+        f'Original: https://github.com/rizinorg/rizin, version {plan["rizin_version"]}, commit {plan["rizin_commit"]}', '',
+        'Rizin is modified while it is built, by the build script and patches of the rzwasi commit above,',
+        f'dated {rzwasi_date}, with the changes of rzwasi-wasm listed above. Changed or added files:', '',
+        *(f'- {f}' for f in changed), '',
+        'The parts under LGPL-2.1, namely libmspack and the SM3 code of Rizin, are not modified.', ''])
+
+
 def compile_engine(cfg, run_dir, plan):
     """Assembles the source package and builds from it, offline."""
     build = run_dir / 'build'
@@ -115,6 +145,13 @@ def compile_engine(cfg, run_dir, plan):
              'package/sources/rizin', 'work/rzwasi/.rizin-src'], cwd=build, ok=(0, 1))
     text = re.sub(rb'^(---|\+\+\+) (\S+)\t.*$', rb'\1 \2', p.stdout, flags=re.M)
     write_file(changes / 'rizin-as-built.diff', text)
+
+    def original(name):
+        path = package / 'sources/rizin' / name
+        return path.read_text(errors='replace') if path.exists() else ''
+    date = source.git(cfg, cfg.checkout, 'show', '-s', '--format=%cs', plan['rzwasi_commit'])
+    patches = {p.name: p.read_text() for p in (package / 'packaging/patches').glob('*.patch')}
+    write_file(changes / 'MODIFICATIONS.md', modification_notice(plan, date, patches, text.decode(errors='replace'), original))
     return build / 'out', facts, seconds
 
 
@@ -180,7 +217,7 @@ def license_payload(cfg, staging, package, audit):
                 'librz/hash/algorithms/sm3) allow use in larger applications provided you:',
                 '  - disclose the use of those libraries and include these license notices,',
                 '  - offer the corresponding source (including modifications) at no extra charge,',
-                '  - keep the engine replaceable/relinkable (e.g. via initRzwasi({ wasmUrl })),',
+                '  - keep the engine replaceable/relinkable (e.g. via initRzwasi({ glueUrl })),',
                 '  - do not prohibit reverse engineering needed to debug library modifications.',
                 'Generic SPDX texts in licenses/spdx/ are unmodified reference texts from Rizin.',
                 'Where an upstream REUSE license file retains template placeholders (<year>,',
@@ -257,6 +294,7 @@ def write_stage(cfg, staging, engine, wasm, plan, exports, audit, package, archi
     if left := re.search(r'@[A-Z_]+@', text):
         raise PipelineError(Exit.INTERNAL, f'SOURCE.template.md has an unknown placeholder {left.group()}')
     write_file(staging / 'SOURCE.md', text)
+    shutil.copyfile(package / 'modifications/MODIFICATIONS.md', staging / 'MODIFICATIONS.md')
     license_payload(cfg, staging, package, audit)
 
 
