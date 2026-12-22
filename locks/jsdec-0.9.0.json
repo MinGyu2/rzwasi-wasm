@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "name": "jsdec",
+  "version": "0.9.0",
+  "commit": "8180b60b9a29253590958115e4cadae271737a21",
+  "excluded_wraps": [],
+  "subprojects": [
+    {
+      "name": "libquickjs",
+      "directory": "libquickjs",
+      "type": "wrap-git",
+      "url": "https://github.com/quickjs-ng/quickjs.git",
+      "requested": "v0.8.0",
+      "commit": "482291286b9960c255ff8765d18a618cc87d89a2",
+      "tree_sha256": "ca55bcd3db38a3f0d6cd5bee92fb902303d0435732de7b0e08cc2db5573a77a6"
+    }
+  ]
+}

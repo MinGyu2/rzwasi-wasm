@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+// Usage: node tests/smoke-rzwasi.mjs [release-directory]   (default: ../dist)
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { assert, createReporter, runEngineSuite } from './engine-suite.mjs'
+import { runSimulatedTests } from './simulated-engine.mjs'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const dist = await realpath(resolve(process.argv[2] ?? join(here, '../dist')))
+const report = createReporter((line) => console.log(line))
+const { test, note, state } = report
+const url = (name) => pathToFileURL(join(dist, name))
+const REQUIRED = ['rizin.js', 'rizin.wasm', 'index.mjs', 'index.d.ts', 'index.d.mts', 'build-info.mjs', 'package.json', 'VERSION', 'LICENSE',
+  'RIZIN_LICENSE', 'THIRD_PARTY_LICENSES.txt', 'SOURCE.md', 'licenses/GPL-3.0.txt', 'licenses/LGPL-3.0.txt', 'manifest.json']
+
+console.log(`Node ${process.version}, ${dist}`)
+const manifest = JSON.parse(await readFile(join(dist, 'manifest.json'), 'utf8'))
+const wasm = await readFile(join(dist, 'rizin.wasm'))
+
+await test('required files exist and match the manifest', async () => {
+  for (const name of REQUIRED) assert((await lstat(join(dist, name))).isFile(), `${name} is not a regular file`)
+  const listed = new Map(manifest.artifacts.map((a) => [a.path, a]))
+  const found = (await readdir(dist, { recursive: true, withFileTypes: true })).filter((e) => !e.isDirectory())
+    .map((e) => join(e.parentPath, e.name).slice(dist.length + 1)).filter((p) => p !== 'manifest.json')
+  assert.equal(found.sort(), [...listed.keys()].sort(), 'file list')
+  for (const [name, entry] of listed) {
+    const data = await readFile(join(dist, name))
+    assert.equal([data.length, createHash('sha256').update(data).digest('hex')], [entry.bytes, entry.sha256], name)
+  }
+  note(`${found.length} payload files, rizin.wasm ${wasm.length} bytes`)
+})
+
+await test('metadata agrees across files', async () => {
+  const text = (name) => readFile(join(dist, name), 'utf8')
+  const { BUILD_INFO } = await import(url('build-info.mjs'))
+  assert.equal((await text('VERSION')).trim(), manifest.rizin_version, 'VERSION')
+  assert.equal([BUILD_INFO.rzwasiCommit, BUILD_INFO.rizinCommit, BUILD_INFO.rizinVersion, BUILD_INFO.exportedFunctions],
+    [manifest.rzwasi_commit, manifest.rizin_commit, manifest.rizin_version, manifest.exported_rzweb_functions], 'build-info')
+  assert.equal(await text('index.d.ts'), await text('index.d.mts'), 'declaration copies')
+  const pkg = JSON.parse(await text('package.json'))
+  assert(pkg.type === 'module' && !pkg.dependencies, 'package.json')
+  assert((await text('licenses/GPL-3.0.txt')).includes('END OF TERMS AND CONDITIONS'), 'GPL text')
+  assert((await text('licenses/LGPL-3.0.txt')).includes('GNU LESSER GENERAL PUBLIC LICENSE'), 'LGPL text')
+})
+
+await test('glue is a browser-safe ES module', async () => {
+  const glue = await readFile(join(dist, 'rizin.js'), 'utf8')
+  assert(/export default createRizin;/.test(glue), 'no default factory export')
+  for (const bad of [/\beval\(/, /new Function\(/, /SharedArrayBuffer/, /module\.exports/, /\bPThread\b/]) assert(!bad.test(glue), `glue contains ${bad}`)
+  const m = new WebAssembly.Module(wasm)
+  const names = WebAssembly.Module.exports(m).map((e) => e.name)
+  assert(!WebAssembly.Module.imports(m).some((i) => i.kind === 'memory'), 'memory is imported')
+  note(`${WebAssembly.Module.imports(m).length} imports, ${names.length} exports, memory is private`)
+})
+
+await test('raw factory: ABI, ownership and failure sentinels', async () => {
+  const { default: createRizin } = await import(url('rizin.js'))
+  const quiet = () => {}
+  const m = await createRizin({ wasmBinary: wasm, print: quiet, printErr: quiet, noInitialRun: true })
+  for (const name of [...manifest.exported_rzweb_functions, 'main', 'malloc', 'free']) assert.equal(typeof m[`_${name}`], 'function', name)
+  for (const name of ['FS', 'cwrap', 'ccall', 'callMain']) assert(m[name], name)
+  const open = m.cwrap('rzweb_open_file', 'number', ['number', 'string', 'number', 'number'])
+  const error = m.cwrap('rzweb_get_last_error', 'string', ['number'])
+  const cmd = m.cwrap('rzweb_cmd', 'string', ['number', 'string'])
+  const id = m._rzweb_create_session()
+  assert.equal(id, 1, 'first id')
+  assert.equal(open(id, '/no/such/file', 0, 1), 0, 'open of a missing file')
+  assert(error(id).length > 0, 'last_error after a failed open')
+  assert.equal(cmd(id, 'no_such_command'), '', 'unknown command')
+  assert.equal(error(id), '', 'cmd clears last_error')
+  assert.equal([m._rzweb_close_session(id), m._rzweb_close_session(id), m._rzweb_close_session(99)], [1, 0, 0], 'close statuses')
+  assert.equal([open(id, '/x', 0, 1), cmd(id, 's'), error(id)], [0, '', ''], 'calls on a closed id')
+  assert.equal(m._rzweb_create_session(), 1, 'id reuse')
+  const ids = []
+  for (let next; (next = m._rzweb_create_session()); ) ids.push(next)
+  assert.equal(ids, [2, 3, 4, 5, 6, 7, 8], 'ids until exhaustion')
+})
+
+const api = await import(url('index.mjs'))
+const padded = new Uint8Array(wasm.length + 96).fill(0xaa)
+padded.set(wasm, 32)
+const view = padded.subarray(32, 32 + wasm.length) // honours byteOffset and byteLength
+await runEngineSuite({ api, load: { wasmBinary: view }, test, note, expectJsdec: process.env.RZWASI_EXPECT_JSDEC === '1' || (!process.env.RZWASI_EXPECT_JSDEC && manifest.jsdec_enabled) })
+
+await test('WASM location: sibling, wasmUrl, locateFile, precedence, failures', async () => {
+  const version = async (options) => (await api.initRzwasi(options)).info().rizinVersion
+  assert.equal(await version(), manifest.rizin_version, 'default sibling')
+  assert.equal(await version({ wasmUrl: url('rizin.wasm') }), manifest.rizin_version, 'URL object')
+  assert.equal(await version({ wasmUrl: './rizin.wasm', locateFile: () => './missing' }), manifest.rizin_version, 'wasmUrl beats locateFile')
+  const asked = []
+  assert.equal(await version({ locateFile: (path, prefix) => (asked.push([path, prefix]), prefix + path) }), manifest.rizin_version, 'locateFile')
+  assert.equal(asked, [['rizin.wasm', url('./').href]], 'locateFile calls')
+  assert.equal(await version({ wasmBinary: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.length), wasmUrl: './missing' }), manifest.rizin_version, 'ArrayBuffer beats wasmUrl')
+  await assert.rejects('LOAD_FAILED', api.initRzwasi({ wasmUrl: './missing.wasm' }), 'missing file')
+  await assert.rejects('INVALID_OPTION', api.initRzwasi({ locateFile: () => 3 }), 'locateFile result')
+})
+
+await test('imports from outside any package, without touching the host process', async () => {
+  const code = `const a = await import(${JSON.stringify(url('index.mjs').href)}); const r = await a.initRzwasi();
+    const status = r.callMain(['-q', '/work/missing']); console.log(JSON.stringify([status === 1, process.exitCode ?? null]))`
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', code], { cwd: '/' })
+  assert.equal(JSON.parse(stdout), [true, null], 'child process')
+})
+
+await runSimulatedTests({ dist, test })
+
+console.log(`${state.passed} passed, ${state.failed} failed`)
+const ok = state.failed === 0 && state.passed >= 25
+if (process.env.RZWASI_RESULT) await writeFile(process.env.RZWASI_RESULT, JSON.stringify({ ok, ...state, engine: `Node ${process.version}` }))
+process.exitCode = ok ? 0 : 1

@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "emscripten": "3.1.50",
+  "upstream_default": "3.1.50 (setup.sh, .github/workflows/build.yml)",
+  "tools": [
+    {
+      "name": "emscripten",
+      "version": "3.1.50",
+      "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/2ce4170cef5ce46f337f9fd907b614a8db772c7d/wasm-binaries.tar.xz",
+      "archive": "emscripten-3.1.50-wasm-binaries.tar.xz",
+      "sha256": "8822050b999286694cd4ffc7d959a8ea3137e3a910121d78b5377439ede9b598",
+      "strip": 1,
+      "provenance": "emsdk tag 3.1.50 (e2627e265d940db5ea58dffa63e490375bfc92e5), emscripten-releases-tags.json; includes LLVM and Binaryen 116",
+      "tree_sha256": "14c14f1e706bf6c4e0db81bfa57edf9d8e81c4b75f7c37a85cba6efde118f13b"
+    },
+    {
+      "name": "meson",
+      "version": "1.9.2",
+      "url": "https://files.pythonhosted.org/packages/18/ca/0e3c232fb20f0707bbddf7bb639882a3dba8684bf2f9f4eced266775fcbc/meson-1.9.2.tar.gz",
+      "archive": "meson-1.9.2.tar.gz",
+      "sha256": "3499b59bb23982496e01e57b4103ac2f826f9c3a3f59e507a0a832487fe55e3d",
+      "strip": 1,
+      "provenance": "PyPI sdist digest",
+      "tree_sha256": "a9f89bb78a3190e89a9d86496b86c1d18ecece56fabfa4101a59af64d588833c"
+    },
+    {
+      "name": "ninja",
+      "version": "1.13.2",
+      "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip",
+      "archive": "ninja-linux-1.13.2.zip",
+      "sha256": "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6",
+      "strip": 0,
+      "provenance": "GitHub release asset digest",
+      "tree_sha256": "edef25c0ddfd56c81de49d3024d5454c653397d2432a60e45d99a2ed269cb9eb"
+    },
+    {
+      "name": "typescript",
+      "version": "5.9.3",
+      "url": "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",
+      "archive": "typescript-5.9.3.tgz",
+      "sha256": "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3",
+      "strip": 1,
+      "provenance": "npm sha512 integrity verified; test-only",
+      "tree_sha256": "ae42bb9b8d714e181879e416637455f9ba819ce1ab3d709873f8babae3ff6aca"
+    }
+  ]
+}

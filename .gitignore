@@ -1,0 +1,19 @@
+# Managed upstream checkout: a separate Git repository, cloned by update-rzwasi.sh
+/rzwasi/
+
+# Pinned toolchain and downloads, restored by scripts/bootstrap-toolchain.sh
+/.emsdk/
+/.cache/
+
+# Build results: large, and reproducible from this repository
+/dist/
+/sources/
+/.unverified/
+
+# Temporary files and publishing state
+/.tmp/
+/.dist.*
+/.agent-tmp.md
+
+__pycache__/
+*.pyc

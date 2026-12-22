@@ -1,0 +1,53 @@
+Keep concurrently open rzweb sessions independent.
+
+Applied only to the disposable build copy of rzwasi. Evidence in Rizin v0.9.1:
+librz/core/core.c:1849 and :1856 store core->num and core in the shared RzCons,
+librz/core/rtr.c:43 (rz_core_wait, reached from rz_core_free) sets
+context->breaked, and librz/core/cfile.c (rz_core_file_open) discards an opened
+file when rz_cons_is_breaked(). Without this change the second of two live
+sessions can never open a file.
+
+diff --git a/patches/rzweb_session_api.c b/patches/rzweb_session_api.c
+index 9beecfe..35f17c8 100644
+--- a/patches/rzweb_session_api.c
++++ b/patches/rzweb_session_api.c
+@@ -38,12 +38,30 @@ static void rzweb_set_string(char **slot, const char *value) {
+ 	*slot = rz_str_dup(value ? value : "");
+ }
+ 
++// RzCons is one object shared by every RzCore, but it stores pointers to the
++// most recently created core and the break flag that rz_core_free() raises.
++// Point it at the core about to run: otherwise a session uses freed memory once
++// a newer one is closed, and every open fails while another session is alive.
++static void rzweb_bind_console(RzCore *core) {
++	RzCons *cons = rz_cons_singleton();
++	cons->num = core->num;
++	cons->user = core;
++	cons->user_fgets_user = core;
++	rz_cons_break_clear();
++}
++
+ static RzwebSession *rzweb_get_session(int session_id) {
+ 	if (session_id <= 0 || session_id > RZWEB_MAX_SESSIONS) {
+ 		return NULL;
+ 	}
+ 	RzwebSession *session = &rzweb_sessions[session_id - 1];
+-	return session->in_use ? session : NULL;
++	if (!session->in_use) {
++		return NULL;
++	}
++	if (session->core) {
++		rzweb_bind_console(session->core);
++	}
++	return session;
+ }
+ 
+ static int rzweb_fail(RzwebSession *session, const char *message) {
+@@ -84,6 +102,7 @@ static bool rzweb_reset_core(RzwebSession *session) {
+ 		rzweb_set_string(&session->last_error, "Failed to allocate Rizin core");
+ 		return false;
+ 	}
++	rzweb_bind_console(session->core);
+ #ifdef RZWEB_ENABLE_JSDEC
+ 	// Register the statically linked jsdec plugin so `pdd` is available on every
+ 	// fresh core. Failure is non-fatal: the session still works without it.

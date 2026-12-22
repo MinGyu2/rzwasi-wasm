@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "source": "patches/rzweb_session_api.c and RZWEB_EXPORTED_FUNCTIONS in build.sh",
+  "max_sessions": 8,
+  "strings": "Every const char * return value is borrowed: it lives in the session and is overwritten or freed by the next call that sets the same field. Copy at once, never free.",
+  "functions": {
+    "rzweb_create_session": {"wrapped": true, "signature": "int (void)", "failure": "0", "note": "returns slot 1..8; slots are reused after close"},
+    "rzweb_close_session": {"wrapped": true, "signature": "int (int session_id)", "failure": "0 for an unknown or closed id", "note": "1 on success; frees the core and all strings"},
+    "rzweb_open_file": {"wrapped": true, "signature": "int (int session_id, const char *file_path, int write_mode, int io_cache)", "failure": "0; last_error is set", "note": "replaces the core first, so the previous file is gone even on failure"},
+    "rzweb_cmd": {"wrapped": true, "signature": "const char * (int session_id, const char *command)", "failure": "none: empty string is also a normal result", "note": "clears last_error on every call"},
+    "rzweb_get_last_error": {"wrapped": true, "signature": "const char * (int session_id)", "failure": "empty string", "note": ""},
+    "rzweb_get_seek": {"wrapped": false, "signature": "const char * (int session_id)", "failure": "empty string", "note": "same buffer as rzweb_cmd"},
+    "rzweb_save_project": {"wrapped": false, "signature": "int (int session_id, const char *project_path, int compress)", "failure": "0; last_error is set", "note": ""},
+    "rzweb_load_project": {"wrapped": false, "signature": "int (int session_id, const char *project_path, int load_bin_io)", "failure": "0; last_error is set", "note": "replaces the core first"},
+    "rzweb_apply_project": {"wrapped": false, "signature": "int (int session_id, const char *project_path)", "failure": "0; last_error is set", "note": "keeps the core and its open file"},
+    "rzweb_autocomplete": {"wrapped": false, "signature": "const char * (int session_id, const char *input, int cursor_pos, int max_results)", "failure": "JSON without options", "note": "max_results <= 0 means 12"},
+    "rzweb_get_command_catalog": {"wrapped": false, "signature": "const char * (int session_id)", "failure": "{}", "note": ""},
+    "rzweb_set_write_mode": {"wrapped": false, "signature": "int (int session_id, int enable)", "failure": "0 without a core", "note": "1 does not prove that oo+ succeeded"},
+    "rzweb_commit_changes": {"wrapped": false, "signature": "int (int session_id)", "failure": "0 without a core", "note": "1 does not prove that wci succeeded"},
+    "rzweb_get_file_size": {"wrapped": false, "signature": "int (int session_id)", "failure": "0", "note": "a 64-bit size truncated to int"}
+  }
+}

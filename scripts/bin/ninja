@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$RZWASI_ROOT/.emsdk/ninja/ninja" "$@"

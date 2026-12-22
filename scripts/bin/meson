@@ -1,0 +1,2 @@
+#!/bin/sh
+exec python3 "$RZWASI_ROOT/.emsdk/meson/meson.py" "$@"
