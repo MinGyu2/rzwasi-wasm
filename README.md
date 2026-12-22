@@ -388,7 +388,8 @@ file under LGPL-2.1 is modified, because that license wants a notice in the file
 archive, which the pipeline itself builds from. `dist/SOURCE.md` explains what to
 offer to recipients, provides a sample Terms of Service clause to review with
 legal counsel, and describes how recipients rebuild or replace the engine.
-Verify a live deployment with:
+Verify a live deployment (all artifacts listed in `manifest.json`, MIME types,
+and the corresponding source archive) with:
 
 ```sh
 node scripts/verify-deployment.mjs https://example.org/rzwasi/

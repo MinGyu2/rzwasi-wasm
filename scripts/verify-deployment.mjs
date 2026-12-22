@@ -13,7 +13,13 @@ const REQUIRED_DIST = [
   'SOURCE.md', 'MODIFICATIONS.md', 'licenses/GPL-3.0.txt', 'licenses/LGPL-3.0.txt',
   'licenses/components.json',
 ]
+const JS_FILES = new Set(['rizin.js', 'index.mjs', 'build-info.mjs'])
 const JS_MIMES = new Set(['text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript'])
+
+function isSafeRelpath(rel) {
+  if (typeof rel !== 'string' || !rel || rel.startsWith('/') || rel.includes('\\') || rel.includes('\0')) return false
+  return rel.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
+}
 
 function parseArgs(argv) {
   let baseUrl = null
@@ -89,17 +95,31 @@ export async function verifyDeployment(opts) {
   if (manifest?.build?.use_gpl !== false) throw new Error('manifest.build.use_gpl is not false')
   record('manifest release gate', `release_ready=true, use_gpl=false, ${manifest.licensing.components.length} components`)
 
-  const listed = new Map((manifest.artifacts ?? []).map((a) => [a.path, a]))
+  if (!Array.isArray(manifest?.artifacts) || manifest.artifacts.length === 0) {
+    throw new Error('manifest.artifacts is missing or empty')
+  }
+  const listed = new Map()
+  for (const entry of manifest.artifacts) {
+    if (!entry || !isSafeRelpath(entry.path) || entry.path === 'manifest.json') {
+      throw new Error(`manifest.json lists an unsafe artifact path: ${JSON.stringify(entry?.path)}`)
+    }
+    if (listed.has(entry.path)) throw new Error(`manifest.json lists ${entry.path} twice`)
+    if (!Number.isSafeInteger(entry.bytes) || entry.bytes < 0 || !/^[0-9a-f]{64}$/.test(entry.sha256 ?? '')) {
+      throw new Error(`manifest.json has an invalid entry for ${entry.path}`)
+    }
+    listed.set(entry.path, entry)
+  }
   for (const rel of REQUIRED_DIST) {
-    const entry = listed.get(rel)
-    if (!entry) throw new Error(`manifest.json omits required file: ${rel}`)
+    if (!listed.has(rel)) throw new Error(`manifest.json omits required file: ${rel}`)
+  }
+  for (const [rel, entry] of [...listed.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const fileUrl = new URL(rel, dist)
     const res = await fetchChecked(fileUrl, opts.timeoutMs, opts.checkCors)
     const mime = mimeOf(res)
     if (rel === 'rizin.wasm' && mime !== 'application/wasm') {
       throw new Error(`${fileUrl} served with Content-Type ${mime || '(missing)'}, expected application/wasm`)
     }
-    if ((rel === 'rizin.js' || rel === 'index.mjs') && !JS_MIMES.has(mime)) {
+    if (JS_FILES.has(rel) && !JS_MIMES.has(mime)) {
       throw new Error(`${fileUrl} served with Content-Type ${mime || '(missing)'}, expected JavaScript MIME type`)
     }
     const got = await digestStream(res)

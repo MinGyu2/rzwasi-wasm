@@ -137,7 +137,9 @@ Before and after deploying `dist/` and `sources/`, run:
     node scripts/verify-deployment.mjs https://example.org/rzwasi/
 
 It checks `manifest.json` (`release_ready === true`, `unresolved === []`,
-`use_gpl === false`), HTTP 200 and SHA-256/size of every required notice and
-engine file, `application/wasm` and JavaScript MIME types, and streamed
+`use_gpl === false`), ensures all required files are present in
+`manifest.artifacts`, verifies HTTP 200 and SHA-256/size of every artifact listed
+in `manifest.json` (including every individual license text), checks
+`application/wasm` and JavaScript MIME types, and verifies streamed
 SHA-256/size of the corresponding source archive (pass `--source-url` if hosted
 on a separate server or CDN, and `--check-cors <origin>` to verify CORS headers).

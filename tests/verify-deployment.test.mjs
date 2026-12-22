@@ -34,11 +34,23 @@ const server = createServer(async (req, res) => {
       const bad = { ...manifest, licensing: { ...manifest.licensing, release_ready: false } }
       return res.writeHead(200, { 'content-type': 'application/json', ...cors }).end(JSON.stringify(bad))
     }
+    if (rel === 'manifest.json' && mode === 'dup-artifact') {
+      const bad = { ...manifest, artifacts: [...manifest.artifacts, manifest.artifacts[0]] }
+      return res.writeHead(200, { 'content-type': 'application/json', ...cors }).end(JSON.stringify(bad))
+    }
+    if (rel === 'manifest.json' && mode === 'unsafe-artifact') {
+      const bad = { ...manifest, artifacts: [...manifest.artifacts, { path: '../escape', bytes: 0, sha256: '0'.repeat(64) }] }
+      return res.writeHead(200, { 'content-type': 'application/json', ...cors }).end(JSON.stringify(bad))
+    }
+    if (rel === 'licenses/spdx/MIT.txt' && mode === 'missing-license-file') {
+      return res.writeHead(404).end('not found')
+    }
     try {
       let body = await readFile(join(dist, rel))
       let type = TYPES[extname(rel)] ?? 'application/octet-stream'
       if (rel === 'rizin.wasm' && mode === 'bad-mime') type = 'application/octet-stream'
       if (rel === 'LICENSE' && mode === 'bad-hash') body = Buffer.from('tampered')
+      if (rel === 'licenses/components/zlib-1.3.2.txt' && mode === 'bad-license-hash') body = Buffer.from('tampered')
       return res.writeHead(200, { 'content-type': type, ...cors }).end(body)
     } catch {
       return res.writeHead(404).end('not found')
@@ -72,7 +84,7 @@ try {
       checkCors: 'https://app.example',
       timeoutMs: 30_000,
     })
-    assert.equal(res.checks.length, 18)
+    assert.equal(res.checks.length, 1 + manifest.artifacts.length + 1)
   })
 
   await test('accepts separately hosted source archive via --source-url', async () => {
@@ -89,8 +101,12 @@ try {
 
   for (const [failMode, pattern] of [
     ['not-ready', /release_ready/],
+    ['dup-artifact', /twice/],
+    ['unsafe-artifact', /unsafe/],
     ['bad-mime', /application\/wasm/],
     ['bad-hash', /mismatch/],
+    ['missing-license-file', /HTTP 404.*licenses\/spdx\/MIT\.txt/],
+    ['bad-license-hash', /licenses\/components\/zlib-1\.3\.2\.txt mismatch/],
     ['missing-source', /HTTP 404/],
     ['bad-source', /source archive mismatch/],
     ['bad-cors', /CORS/],
