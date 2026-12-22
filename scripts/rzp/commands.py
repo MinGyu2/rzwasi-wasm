@@ -2,11 +2,12 @@
 import os
 import re
 import shutil
+import stat
 from pathlib import Path
 
 from . import build, publish, source, state, targets, toolchain
 from .state import Drift
-from .util import Exit, PipelineError, RootLock, log, read_json, real_dir, warn
+from .util import Exit, PipelineError, RootLock, fsync_dir, log, read_json, real_dir, sha256_file, warn
 
 
 def release_verifier(cfg, fingerprint=None):
@@ -62,12 +63,15 @@ def check(cfg, *, ref=None, rizin_version=None, jsdec=False, use_wasm_opt=True):
         if (manifest['rzwasi_commit'], manifest['rzwasi_ref']) != (target.commit, target.ref):
             return [f'dist was built from {manifest["rzwasi_ref"]} {manifest["rzwasi_commit"]}']
         try:
-            if source.inspect_checkout(cfg) is None:
-                return ['the managed checkout rzwasi/ is missing']
+            head = source.inspect_checkout(cfg)
         except PipelineError as e:
             if e.code != Exit.CHECKOUT:
                 raise
             return [f'the managed checkout is not usable: {e}']
+        if head is None:
+            return ['the managed checkout rzwasi/ is missing']
+        if head != target.commit:
+            return [f'the managed checkout is at {head}, want {target.commit}']
         if not source.has_commit(cfg, cfg.checkout, target.commit):
             return ['the managed checkout lacks the target commit']
         chosen = upstream_selection(cfg, target, rizin_version, jsdec)
@@ -153,8 +157,18 @@ def update(cfg, run_dir, *, ref=None, rizin_version=None, jsdec=False, use_wasm_
 
         kept = cfg.root / archive_name
         kept.parent.mkdir(exist_ok=True)
-        if not kept.exists():  # the name contains the digest; older packages are never removed
-            os.rename(archive, kept)
+        try:
+            st = os.lstat(kept)
+        except FileNotFoundError:  # the name contains the digest; older packages are never removed
+            os.replace(archive, kept)
+            fsync_dir(kept.parent)
+        else:
+            if stat.S_ISDIR(st.st_mode):
+                raise PipelineError(Exit.UNSAFE_ROOT, f'{kept} exists but is a directory')
+            if not stat.S_ISREG(st.st_mode) or st.st_size != archive.stat().st_size or sha256_file(kept) != sha256_file(archive):
+                warn(f'replacing damaged source package {archive_name}')
+                os.replace(archive, kept)
+                fsync_dir(kept.parent)
         if skip_tests:
             dest = cfg.root / '.unverified' / run_dir.name.removeprefix('run-')
             dest.parent.mkdir(exist_ok=True)

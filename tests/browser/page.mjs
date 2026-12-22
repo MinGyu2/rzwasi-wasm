@@ -71,6 +71,32 @@ await test('a timeout kills the Worker and the next open starts a new one', asyn
   analysis.dispose()
 })
 
+await test('a failed postMessage clears its timer and keeps the Worker alive', async () => {
+  const RealWorker = globalThis.Worker
+  let terminated = 0
+  globalThis.Worker = class {
+    terminate() { terminated++ }
+    postMessage(msg, transfer) {
+      structuredClone(msg, { transfer })
+      queueMicrotask(() => this.onmessage?.({ data: { id: msg.id, ok: true, value: ['ok'] } }))
+    }
+  }
+  try {
+    const analysis = new DeepAnalysis({ timeoutMs: 60 })
+    const own = bytes.slice()
+    assert.equal(await analysis.open('a.elf', own), ['ok'], 'initial open')
+    assert.equal(own.byteLength, 0, 'transferred view')
+    let failed
+    try { await analysis.open('detached.elf', own) } catch (e) { failed = e }
+    assert.equal(failed?.name, 'DataCloneError', 'reused detached buffer')
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    assert.equal([terminated, await analysis.functions()], [0, ['ok']], 'healthy Worker survived')
+    analysis.dispose()
+  } finally {
+    globalThis.Worker = RealWorker
+  }
+})
+
 // The complete engine suite, inside a dedicated module Worker.
 const inner = await new Promise((resolve) => {
   const worker = new Worker('./suite-worker.mjs', { type: 'module' })

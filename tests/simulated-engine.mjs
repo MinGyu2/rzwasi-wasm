@@ -119,6 +119,19 @@ export async function runSimulatedTests({ dist, test }) {
       assert.throws('UNEXPECTED_SHAPE', () => s.listFunctions())
       script.output = '{"a":"18446744073709551615 \\\\\\" 9007199254740993","b":[9007199254740993,-9007199254740993,1.5e3,9007199254740991]}'
       assert.equal(s.cmdJson('x'), { a: '18446744073709551615 \\" 9007199254740993', b: [9007199254740993n, -9007199254740993n, 1500, 9007199254740991] }, 'exact integers')
+      script.output = '{"addr":9007199254740993,"name":"\\u0001bigint:42","more":"\\u0001\\u0062igint\\u003a\\u003a42","prefix":"x\\u0001bigint:::99","escaped":"\\\\u0001bigint:42","\\u0001bigint:7":9007199254740993}'
+      assert.equal(s.cmdJson('x'), {
+        addr: 9007199254740993n,
+        name: '\u0001bigint:42',
+        more: '\u0001bigint::42',
+        prefix: 'x\u0001bigint:::99',
+        escaped: '\\u0001bigint:42',
+        '\u0001bigint:7': 9007199254740993n,
+      }, 'escaped bigint tag stays string')
+      script.output = '{"name":"\\u0001bigint:42"}'
+      assert.equal(s.cmdJson('x'), { name: '\u0001bigint:42' }, 'escaped bigint tag without bigints')
+      script.output = '{"addr":9007199254740993,"bad":"\\x"}'
+      assert.throws('INVALID_JSON', () => s.cmdJson('x'), 'invalid escape with bigint')
     })
   } finally {
     await rm(root, { recursive: true, force: true })

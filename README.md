@@ -93,7 +93,13 @@ export class DeepAnalysis {
       // A synchronous WASM call cannot be interrupted from inside: kill the Worker.
       const timer = setTimeout(() => this.dispose(Object.assign(new Error(`${action} timed out`), { code: 'TIMEOUT' })), this.#timeoutMs)
       this.#pending.set(id, { resolve, reject, timer })
-      this.#worker.postMessage({ id, action, payload }, transfer)
+      try {
+        this.#worker.postMessage({ id, action, payload }, transfer)
+      } catch (error) {
+        clearTimeout(timer)
+        this.#pending.delete(id)
+        reject(error)
+      }
     })
   }
 }

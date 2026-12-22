@@ -50,8 +50,11 @@ def promote(root, staging, verify, *, exchange=renameat2):
     fsync_dir(root)
     try:
         exchange(staging, dist, RENAME_EXCHANGE if replacing else RENAME_NOREPLACE)
-    except BaseException:
+    except PipelineError:
+        # renameat2 raises PipelineError only when the swap itself failed.
+        # Keep the journal on interrupts or unexpected errors so recover() decides.
         journal.unlink()
+        fsync_dir(root)
         raise
     fsync_dir(root)
     try:

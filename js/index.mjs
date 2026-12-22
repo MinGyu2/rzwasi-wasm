@@ -95,6 +95,8 @@ function checkVirtualPath(path) {
 // JSON
 
 const JSON_TOKEN = /"[^"\\]*(?:\\[^][^"\\]*)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g
+const BIGINT_TAG = '\u0001bigint:'
+const BIGINT_TAG_RUN = /\u0001bigint:(:*)/g
 
 /**
  * JSON.parse that keeps integers outside the double-exact range as bigint.
@@ -102,18 +104,35 @@ const JSON_TOKEN = /"[^"\\]*(?:\\[^][^"\\]*)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/
  */
 function parseExactJson(text, command) {
   if (text.trim() === '') fail('INVALID_JSON', `Command ${excerpt(command, 80)} produced no JSON output`)
-  let tag = '\u0001bigint:'
-  while (text.includes(tag)) tag += ':'
-  let replaced = false
-  const source = text.replace(JSON_TOKEN, (token) => {
-    if (token.charCodeAt(0) === 0x22 || token.length < 16 || !/^-?\d+$/.test(token)) return token
-    const big = BigInt(token)
-    if (big <= MAX_SAFE && big >= -MAX_SAFE) return token
-    replaced = true
-    return JSON.stringify(tag + token)
-  })
   try {
-    if (!replaced) return JSON.parse(source)
+    let hasBigInt = false
+    for (const [token] of text.matchAll(JSON_TOKEN)) {
+      if (token.charCodeAt(0) === 0x22 || token.length < 16 || !/^-?\d+$/.test(token)) continue
+      const big = BigInt(token)
+      if (big > MAX_SAFE || big < -MAX_SAFE) {
+        hasBigInt = true
+        break
+      }
+    }
+    if (!hasBigInt) return JSON.parse(text)
+    // Inspect decoded string tokens so escaped forms like "\u0001bigint:" cannot collide.
+    let extraColons = 0
+    for (const [token] of text.matchAll(JSON_TOKEN)) {
+      if (token.charCodeAt(0) !== 0x22) continue
+      if (!token.includes('\\') && !token.includes(BIGINT_TAG)) continue
+      const decoded = JSON.parse(token)
+      if (!decoded.includes(BIGINT_TAG)) continue
+      for (const match of decoded.matchAll(BIGINT_TAG_RUN)) {
+        if (match[1].length + 1 > extraColons) extraColons = match[1].length + 1
+      }
+    }
+    const tag = BIGINT_TAG + ':'.repeat(extraColons)
+    const source = text.replace(JSON_TOKEN, (token) => {
+      if (token.charCodeAt(0) === 0x22 || token.length < 16 || !/^-?\d+$/.test(token)) return token
+      const big = BigInt(token)
+      if (big <= MAX_SAFE && big >= -MAX_SAFE) return token
+      return JSON.stringify(tag + token)
+    })
     return JSON.parse(source, (_key, value) =>
       typeof value === 'string' && value.startsWith(tag) ? BigInt(value.slice(tag.length)) : value)
   } catch (cause) {

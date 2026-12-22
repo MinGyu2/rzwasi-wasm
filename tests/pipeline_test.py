@@ -212,6 +212,30 @@ class CheckerTest(Tree):
         package.unlink()
         self.drifts('source package')
 
+    def test_damaged_source_package_is_replaced(self):
+        self.update()
+        package = next((self.root / 'sources').iterdir())
+        good = package.read_bytes()
+        package.write_bytes(good.swapcase())
+        self.drifts('source package')
+        self.assertEqual(self.update(force=True), 'exchanged')
+        self.assertEqual(package.read_bytes(), good)
+        self.assertEqual(self.check(), [])
+
+        victim = self.base / 'victim'
+        victim.write_text('untouched')
+        package.unlink()
+        package.symlink_to(victim)
+        self.drifts('source package')
+        self.assertEqual(self.update(), 'exchanged')
+        self.assertFalse(package.is_symlink())
+        self.assertEqual(package.read_bytes(), good)
+        self.assertEqual(victim.read_text(), 'untouched')
+
+        package.unlink()
+        package.mkdir()
+        self.fails(Exit.UNSAFE_ROOT, self.update, force=True)
+
     def test_changed_local_inputs_are_drift(self):
         self.update()
         for name in ('js/index.mjs', 'locks/abi.json', 'patches/0001-link-es-module-factory.patch', 'tests/file', 'scripts/file'):
@@ -371,6 +395,15 @@ class CheckoutTest(Tree):
         self.assertEqual(self.update(), 'noop')
         self.assertEqual(self.check(), [])
 
+    def test_checkout_commit_mismatch_is_drift(self):
+        second = self.commit(x='1')
+        self.assertEqual(self.update(), 'exchanged')
+        sh('git', 'checkout', '--quiet', '--detach', self.first, cwd=self.repo)
+        self.drifts(f'checkout is at {self.first}, want {second}')
+        self.assertEqual(self.update(), 'noop')
+        self.assertEqual(sh('git', 'rev-parse', 'HEAD', cwd=self.repo), second)
+        self.assertEqual(self.check(), [])
+
     def test_hooks_do_not_run(self):
         hook = self.repo / '.git/hooks/post-checkout'
         hook.parent.mkdir(exist_ok=True)
@@ -467,6 +500,23 @@ class PublishTest(Tree):
         self.drifts('interrupted promotion')
         self.assertEqual(self.update(), 'noop')  # recovery restores the previous release
         self.assertUntouched()
+
+    def test_interrupt_after_swap_keeps_journal_and_recovers(self):
+        for exc, damage in ((KeyboardInterrupt(), 'yes'), (SystemExit(130), 'yes'), (KeyboardInterrupt(), None)):
+            with self.subTest(exc=type(exc).__name__, damage=damage):
+                with self.assertRaises(type(exc)):
+                    self.update(self.swap(damage=damage, then=exc), force=True)
+                journal_path = self.root / publish.JOURNAL
+                self.assertTrue(journal_path.exists())
+                staging = self.root / json.loads(journal_path.read_text())['staging']
+                self.assertTrue(staging.is_dir())
+                self.assertEqual(self.update(), 'noop')
+                self.assertEqual(self.check(), [])
+                self.assertEqual([p.name for p in self.root.glob('.dist*')], [])
+                if damage:
+                    self.assertUntouched()
+                else:
+                    self.good = self.snapshot()
 
     def kill_during(self, when):
         """A child process that dies without cleanup, as with SIGKILL."""
