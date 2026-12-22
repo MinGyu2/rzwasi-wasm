@@ -732,6 +732,61 @@ class BuildLogicTest(Tree):
         (sub / 'sub/LICENSE').write_text('top')
         self.assertEqual(licenses.discover_nested_licenses(sub, ['sub/a.c'], 'fake-sub', 'LICENSE'), [])
 
+    def test_embedded_components_are_still_audited(self):
+        from unittest import mock
+
+        def run_case(icu_text, musashi_text):
+            tree = self.base / f'audit-{time.time_ns()}'
+            build_dir = tree / 'build-wasm'
+            sdk = tree / 'sdk'
+            (tree / 'librz').mkdir(parents=True)
+            (tree / 'subprojects/tree-sitter/lib/src/unicode').mkdir(parents=True)
+            (tree / 'subprojects/capstone-next/LICENSES').mkdir(parents=True)
+            (tree / 'subprojects/capstone-next/arch/M68K').mkdir(parents=True)
+            build_dir.mkdir()
+            (sdk / 'LICENSE').parent.mkdir(parents=True)
+            (sdk / 'LICENSE').write_text('MIT OR NCSA\n')
+            rz_c = tree / 'librz/core.c'
+            rz_c.write_text('// SPDX-License-Identifier: LGPL-3.0-only\n')
+            ts_root = tree / 'subprojects/tree-sitter'
+            (ts_root / 'LICENSE').write_text('The MIT License\n')
+            ts_c = ts_root / 'lib/src/lib.c'
+            ts_c.write_text('/* tree-sitter */\n')
+            icu_lic = ts_root / 'lib/src/unicode/LICENSE'
+            icu_lic.write_text('COPYRIGHT AND PERMISSION NOTICE (ICU 58 and later)\n')
+            icu_h = ts_root / 'lib/src/unicode/utf8.h'
+            icu_h.write_text(icu_text)
+            cs_root = tree / 'subprojects/capstone-next'
+            (cs_root / 'LICENSES/LICENSE.TXT').write_text('Capstone disassembly framework\n')
+            cs_c = cs_root / 'cs.c'
+            cs_c.write_text('/* capstone */\n')
+            m68k_c = cs_root / 'arch/M68K/M68KDisassembler.c'
+            m68k_c.write_text(musashi_text)
+            deps = [str(p) for p in (rz_c, ts_c, icu_h, cs_c, m68k_c)]
+            with (
+                mock.patch.object(licenses, 'linked_objects', return_value=set(deps)),
+                mock.patch.object(licenses, 'object_paths', return_value=(set(deps), set(), set())),
+                mock.patch.object(licenses, 'dependency_files', return_value=set(deps)),
+            ):
+                return licenses.audit(tree, build_dir, None, sdk)
+
+        clean_icu = '// © 2016 and later: Unicode, Inc. and others.\n// License & terms of use: http://www.unicode.org/copyright.html\n'
+        clean_musashi = '/* MUSASHI\n * Copyright 1998-2001 Karl Stenerud.\n * Permission is hereby granted, free of charge, to any person obtaining\n * a copy of this software */\n'
+        self.assertEqual(run_case(clean_icu, clean_musashi)['unresolved'], [])
+        self.assertEqual(run_case('// SPDX-License-Identifier: Unicode-DFS-2016\n' + clean_icu, clean_musashi)['unresolved'], [])
+        self.assertEqual(run_case(clean_icu, '// SPDX-License-Identifier: MIT\n' + clean_musashi)['unresolved'], [])
+
+        for label, icu_text, musashi_text, expected_ids, expected_file in (
+            ('icu-gpl2-spdx', '// SPDX-License-Identifier: GPL-2.0-only\n' + clean_icu, clean_musashi, {'gpl-2.0-only-conflict', 'embedded-license-review'}, 'subprojects/tree-sitter/lib/src/unicode/utf8.h'),
+            ('icu-gpl2-prose', clean_icu + '/* GNU General Public License version 2 of the License. */\n', clean_musashi, {'embedded-license-review'}, 'subprojects/tree-sitter/lib/src/unicode/utf8.h'),
+            ('icu-apache-spdx', '// SPDX-License-Identifier: Apache-2.0\n' + clean_icu, clean_musashi, {'embedded-license-review'}, 'subprojects/tree-sitter/lib/src/unicode/utf8.h'),
+            ('musashi-gpl2-spdx', clean_icu, '// SPDX-License-Identifier: GPL-2.0-only\n' + clean_musashi, {'gpl-2.0-only-conflict', 'embedded-license-review'}, 'subprojects/capstone-next/arch/M68K/M68KDisassembler.c'),
+        ):
+            with self.subTest(label):
+                res = run_case(icu_text, musashi_text)
+                self.assertEqual({u['id'] for u in res['unresolved']}, expected_ids)
+                self.assertTrue(any(expected_file in f for u in res['unresolved'] for f in u['files']), res['unresolved'])
+
     def test_digest_is_unambiguous(self):
         self.assertNotEqual(Digest('d').add('ab').add('c').hexdigest(), Digest('d').add('a').add('bc').hexdigest())
         for bad in ('/a', '../a', 'a/../b', 'a//b', './a', 'a/', '', 'a\nb', None, 3):

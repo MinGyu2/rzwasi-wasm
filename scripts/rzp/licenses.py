@@ -343,6 +343,19 @@ def audit(tree, build, jsdec_tree, sdk_sources):
             embedded_counts[emb_name] += 1
             embedded_holders[emb_name].update(file_holders)
             embedded_meta[emb_name] = (name, key, emb_spdx, emb_lic_rel, emb_needle)
+            ids[emb_name] |= tags
+            for t in tags:
+                witnesses[emb_name, t].append(rel)
+                if t == 'ISC':
+                    holders[t].update(file_holders)
+                else:
+                    holders[t].update(normalize_notice(h) for h in HOLDER.findall(text))
+            known_emb = set(re.split(r' AND | OR ', emb_spdx))
+            if unexpected_tags := sorted(tags - known_emb):
+                embedded_license_hits.append(f'{rel} (SPDX: {", ".join(unexpected_tags)})')
+            unexpected = sorted(fam for fam in detect_license_families(text) if not spdx_allows_family(emb_spdx, fam))
+            if unexpected:
+                embedded_license_hits.append(f'{rel} ({", ".join(unexpected)})')
             continue
         counts[name] += 1
         ids[name] |= tags
@@ -458,9 +471,9 @@ def audit(tree, build, jsdec_tree, sdk_sources):
     if embedded_license_hits:
         unresolved.append({
             'id': 'embedded-license-review',
-            'problem': 'untagged linked files in external subprojects carry inline license text not covered by the parent component SPDX expression',
+            'problem': 'linked files in external subprojects carry SPDX tags or inline license text not covered by their declared component license',
             'files': sorted(set(embedded_license_hits)),
-            'remedy': 'Register an embedded component with its verbatim notice text or verify compatibility with the parent component license.'})
+            'remedy': 'Register an embedded component with its verbatim notice text or verify compatibility with the declared component license.'})
     return {'components': components, 'license_texts': texts, 'unresolved': unresolved, 'linked_objects': len(objects),
             'untagged_files': dict(sorted(untagged.items())),
             'untagged_paths': dict(sorted(untagged_paths.items())),
