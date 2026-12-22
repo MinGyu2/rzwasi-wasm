@@ -345,10 +345,15 @@ pipeline refuses to publish (and `--check` reports drift) unless
 Upstream REUSE license files that keep placeholder text (for example
 `capstone-next`'s `LICENSE_BSD_3_CLAUSE.txt` and `libdemangle`'s `MIT.txt`) and
 generic files in `licenses/spdx/` are preserved verbatim; actual copyright
-holders extracted from linked source files are listed in
-`dist/THIRD_PARTY_LICENSES.txt` and `dist/licenses/components.json`. Any linked
-files without an `SPDX-License-Identifier` tag are listed under `untagged_paths`
-in `dist/licenses/components.json` and scanned for copyleft text.
+holders extracted from linked source files (including wrapped multi-line notices)
+are listed in `dist/THIRD_PARTY_LICENSES.txt` and
+`dist/licenses/components.json`. Embedded subproject components with separate
+notices (`tree-sitter-icu` under `Unicode-DFS-2016` and `capstone-musashi`
+under `MIT`) are tracked separately, and the audit flags unregistered nested
+`LICENSE`/`COPYING`/`NOTICE` files or unexpected inline license text in any
+linked external subproject. Any linked files without an
+`SPDX-License-Identifier` tag are listed under `untagged_paths` in
+`dist/licenses/components.json` and scanned for copyleft text.
 
 **Commercial or closed web services.** Under LGPL-3.0 Section 4 (and LGPL-2.1
 Section 6 for `libmspack` and `librz/hash/algorithms/sm3`), you may combine the

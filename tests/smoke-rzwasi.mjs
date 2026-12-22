@@ -48,6 +48,7 @@ await test('metadata agrees across files', async () => {
 })
 
 await test('licensing release gate passes and multi-licensed choices are recorded', async () => {
+  const text = (name) => readFile(join(dist, name), 'utf8')
   if (manifest.licensing?.release_ready !== true || !Array.isArray(manifest.licensing?.unresolved) || manifest.licensing.unresolved.length !== 0) {
     throw new Error('Unresolved licensing obligations')
   }
@@ -62,6 +63,18 @@ await test('licensing release gate passes and multi-licensed choices are recorde
   const spdxFiles = await readdir(join(dist, 'licenses/spdx'))
   assert(!spdxFiles.includes('GPL-2.0-only.txt'), 'GPL-2.0-only.txt should not be shipped as an active SPDX license')
   assert(manifest.build?.use_gpl === false, 'build.use_gpl must be false')
+  const compNames = new Map(manifest.licensing.components.map((c) => [c.name, c]))
+  assert.equal(compNames.get('tree-sitter-icu')?.spdx, 'Unicode-DFS-2016', 'tree-sitter-icu component')
+  assert.equal(compNames.get('capstone-musashi')?.spdx, 'MIT', 'capstone-musashi component')
+  const icuText = await text('licenses/components/tree-sitter-icu.txt')
+  assert(icuText.includes('COPYRIGHT AND PERMISSION NOTICE (ICU 58 and later)') && icuText.includes('1991-2019 Unicode, Inc.'), 'ICU license text')
+  const musashiText = await text('licenses/components/capstone-musashi.txt')
+  assert(musashiText.includes('MUSASHI') && musashiText.includes('Karl Stenerud') && musashiText.includes('Permission is hereby granted'), 'MUSASHI notice text')
+  const notices = await text('THIRD_PARTY_LICENSES.txt')
+  assert(notices.includes('1991-2019 Unicode, Inc.') && notices.includes('International Business Machines Corporation and others.'), 'ICU copyright notices in THIRD_PARTY_LICENSES.txt')
+  assert(notices.includes('MUSASHI') && notices.includes('1998-2001 Karl Stenerud'), 'MUSASHI notice in THIRD_PARTY_LICENSES.txt')
+  assert(components.component_holders?.softfloat?.every((h) => h.includes('California')), 'complete SoftFloat copyright notices')
+  assert(components.component_holders?.['tree-sitter-icu']?.some((h) => h.includes('International Business Machines Corporation and others.')), 'complete IBM/ICU copyright notice')
   note(`${manifest.licensing.components.length} components, release_ready=true`)
 })
 

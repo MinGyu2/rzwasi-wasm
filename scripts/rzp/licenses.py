@@ -58,16 +58,56 @@ SELECTED_LICENSES = {
     'zstd': 'BSD-3-Clause',
     'Emscripten JS runtime (rizin.js)': 'MIT',
 }
+# Embedded third-party code inside a subproject whose license differs from (or
+# adds required notices beyond) the parent subproject's top-level license.
+# (parent_key, relative_path_prefix) -> (component_name, spdx, license_rel, needle)
+EMBEDDED_COMPONENTS = {
+    ('tree-sitter', 'lib/src/unicode/'): (
+        'tree-sitter-icu',
+        'Unicode-DFS-2016',
+        'lib/src/unicode/LICENSE',
+        'COPYRIGHT AND PERMISSION NOTICE (ICU 58 and later)',
+    ),
+    ('capstone-next', 'arch/M68K/M68KDisassembler.c'): (
+        'capstone-musashi',
+        'MIT',
+        'arch/M68K/M68KDisassembler.c',
+        'MUSASHI',
+    ),
+}
 TAG = re.compile(r'SPDX-License-Identifier:\s*([A-Za-z0-9.+ ()-]+?)\s*(?:\*/|//|$)', re.M)
 HOLDER = re.compile(r'SPDX-FileCopyrightText:\s*(.+?)\s*(?:\*/)?$', re.M)
-COPYRIGHT_LINE = re.compile(
-    r'(?:^|[\s*/#;])(Copyright(?:\s*\(c\)|\s*©|\s*,)?\s+\d{4}[^\r\n*]*|Copyright(?:\s*\(c\)|\s*©)\s+[^\r\n*]*\d{4}[^\r\n*]*)',
-    re.I | re.M,
+COPYRIGHT_START = re.compile(r'^(?:Copyright(?:\s*\(c\)|\s*©|\s*,)?|©)\s+.*\d{4}', re.I)
+COMMENT_PREFIX = re.compile(r'^(?:/\*+|//+|[*#;]+)\s*')
+CONTINUATION_STOP = re.compile(
+    r'^(?:permission\b|redistribution\b|licensed\b|distributed\b|this\b|the software\b|'
+    r'all other\b|terms of\b|you may\b|http[s]?://|spdx-|copyright\b|©|file name:|'
+    r'encoding:|tab size:|see\s+http|\*+\s*$|=+\s*$|-+\s*$)',
+    re.I,
 )
 TEMPLATE_MARKERS = ('<year>', '<owner>', '<copyright holders>', '<name of author>', '<program>')
-ISC_RE = re.compile(
-    r'Permission to use, copy, modify, and distribute this software for any[\s*]+purpose with or without fee is hereby granted',
-    re.I | re.S,
+NESTED_LICENSE_RE = re.compile(r'^(?:license|licence|copying|notice|copyright)(?:[._-].*)?$', re.I)
+def _phrase(text):
+    return re.compile(r'[\s*]+'.join(re.escape(w) for w in text.split()), re.I | re.S)
+
+
+ISC_RE = _phrase('Permission to use, copy, modify, and distribute this software for any purpose with or without fee is hereby granted')
+LICENSE_FAMILY_PATTERNS = (
+    ('Unicode', re.compile(
+        r'www\.unicode\.org/copyright\.html|Unicode-DFS|'
+        + _phrase('Permission is hereby granted, free of charge, to any person obtaining a copy of the Unicode data files').pattern,
+        re.I | re.S,
+    )),
+    ('ISC', ISC_RE),
+    ('MIT', _phrase('Permission is hereby granted, free of charge, to any person obtaining a copy of this software')),
+    ('BSD', _phrase('Redistribution and use in source and binary forms, with or without modification, are permitted provided that')),
+    ('Apache', _phrase('Licensed under the Apache License, Version 2.0')),
+    ('MPL', _phrase('Mozilla Public License, v. 2.0')),
+    ('LGPL', _phrase('GNU Lesser General Public License')),
+    ('GPL-2.0-only', re.compile(r'GPL-2\.0-only|GNU[\s*]+General[\s*]+Public[\s*]+License[^.]{0,120}\bversion[\s*]+2\b(?!.*any[\s*]+later[\s*]+version)', re.I | re.S)),
+    ('GPL-3.0-only', re.compile(r'GPL-3\.0-only', re.I)),
+    ('AGPL', re.compile(r'\bAGPL-|' + _phrase('Affero General Public License').pattern, re.I | re.S)),
+    ('GPL', _phrase('GNU General Public License')),
 )
 UNTAGGED_COPYLEFT_RE = re.compile(
     r'GPL-2\.0-only|GPL-3\.0-only|\bAGPL-'
@@ -79,20 +119,131 @@ MAP_OBJECT = re.compile(r'\s+\S+\s+[0-9a-f]+\s+[0-9a-f]+\s+(\S.*\.o\)?):\(')
 
 def normalize_notice(text):
     text = re.sub(r'\s*";$', '', text.replace('\r', '').rstrip('*/ '))
+    text = re.sub(r'\.\s+You may use\b.*$', '.', text, flags=re.I)
     return re.sub(r'\s+', ' ', text).strip()
 
 
+def clean_comment_line(raw):
+    line = raw.replace('\r', '').strip()
+    if line.endswith('*/'):
+        line = line[:-2].rstrip()
+    line = COMMENT_PREFIX.sub('', line)
+    return line.strip()
+
+
+def is_incomplete_copyright(line):
+    return bool(re.search(r'(?:,|(?:\b(?:of|the|and|or|for|in|at|by|university|machines|regents|business|international|institute)))\s*$', line, re.I))
+
+
 def extract_copyrights(text):
-    """Extracts SPDX and traditional Copyright lines, skipping template placeholders."""
+    """Extracts SPDX and (multi-line) traditional Copyright lines, skipping templates."""
     found = set()
-    for raw in (*HOLDER.findall(text), *COPYRIGHT_LINE.findall(text)):
+    for raw in HOLDER.findall(text):
         line = normalize_notice(raw)
-        if not line or any(marker in line.lower() for marker in TEMPLATE_MARKERS):
+        if line and len(line) <= 200 and not any(marker in line.lower() for marker in TEMPLATE_MARKERS):
+            found.add(line)
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        stripped = clean_comment_line(raw)
+        if 'SPDX-FileCopyrightText:' not in raw and COPYRIGHT_START.match(stripped):
+            parts = [stripped]
+            j = i + 1
+            while j < len(lines) and is_incomplete_copyright(parts[-1]) and len(' '.join(parts)) < 180:
+                nxt_raw = lines[j]
+                if '*/' in lines[j - 1] and not nxt_raw.lstrip().startswith(('/*', '//', '*', '#')):
+                    break
+                nxt = clean_comment_line(nxt_raw)
+                if not nxt or CONTINUATION_STOP.match(nxt):
+                    break
+                parts.append(nxt)
+                j += 1
+                if re.search(r'(?:all rights reserved\.?|\.\s*$)', nxt, re.I) and not is_incomplete_copyright(nxt):
+                    break
+            notice = normalize_notice(' '.join(parts))
+            if notice and len(notice) <= 240 and not any(marker in notice.lower() for marker in TEMPLATE_MARKERS):
+                found.add(notice)
+            i = j
             continue
-        if len(line) > 200:
-            continue
-        found.add(line)
+        i += 1
     return found
+
+
+def detect_license_families(text):
+    """Detects inline license permission grant families in source or header text."""
+    families = set()
+    for family, pattern in LICENSE_FAMILY_PATTERNS:
+        if pattern.search(text):
+            # Suppress generic GPL when a more specific GPL/LGPL/AGPL match fired.
+            if family == 'GPL' and families & {'GPL-2.0-only', 'GPL-3.0-only', 'LGPL', 'AGPL'}:
+                continue
+            families.add(family)
+    return families
+
+
+def spdx_allows_family(spdx, family):
+    """Checks whether a component's SPDX expression covers an inline license family."""
+    tokens = set(re.split(r' AND | OR | WITH |[()]', spdx))
+    if family == 'BSD':
+        return any(t.startswith('BSD-') for t in tokens)
+    if family == 'Apache':
+        return any(t.startswith('Apache-') for t in tokens)
+    if family == 'LGPL':
+        return any(t.startswith('LGPL-') for t in tokens)
+    if family == 'GPL':
+        return any(t.startswith('GPL-') for t in tokens)
+    if family == 'Unicode':
+        return any(t.startswith('Unicode-') for t in tokens)
+    if family == 'GPL-2.0-only':
+        return 'GPL-2.0-only' in tokens or 'GPL-2.0-or-later' in tokens
+    return family in tokens
+
+
+def embedded_match(parent_key, rel_to_parent):
+    """Returns matching EMBEDDED_COMPONENTS record for a file inside a subproject, or None."""
+    for (pk, prefix), meta in EMBEDDED_COMPONENTS.items():
+        if pk != parent_key:
+            continue
+        if (prefix.endswith('/') and rel_to_parent.startswith(prefix)) or rel_to_parent == prefix:
+            return meta
+    return None
+
+
+def discover_nested_licenses(directory, rel_files, parent_key, parent_license_rel):
+    """Finds unregistered nested LICENSE/COPYING/NOTICE files along linked file directories."""
+    root = Path(directory).resolve()
+    top_hashes = set()
+    for entry in root.iterdir():
+        if entry.is_file() and NESTED_LICENSE_RE.match(entry.name):
+            top_hashes.add(entry.read_bytes())
+    allowed = set()
+    if parent_license_rel:
+        allowed.add(parent_license_rel.rstrip('/'))
+    for (pk, _), (_, _, lic_rel, _) in EMBEDDED_COMPONENTS.items():
+        if pk == parent_key:
+            allowed.add(lic_rel.rstrip('/'))
+    dirs = set()
+    for rel in rel_files:
+        cur = Path(rel).parent
+        while cur != Path('.') and str(cur) != '':
+            dirs.add(cur)
+            cur = cur.parent
+    found = set()
+    for d in sorted(dirs):
+        full_dir = root / d
+        if not full_dir.is_dir():
+            continue
+        for entry in sorted(full_dir.iterdir()):
+            if not entry.is_file() or not NESTED_LICENSE_RE.match(entry.name):
+                continue
+            rel = entry.relative_to(root).as_posix()
+            if rel in allowed or any(rel.startswith(a + '/') for a in allowed):
+                continue
+            if entry.read_bytes() in top_hashes:
+                continue
+            found.add(rel)
+    return sorted(found)
 
 
 def select_license(name, spdx):
@@ -163,6 +314,9 @@ def audit(tree, build, jsdec_tree, sdk_sources):
     paths, sysroot, extra = object_paths(build, objects)
     ids, untagged, counts, holders = defaultdict(set), defaultdict(int), defaultdict(int), defaultdict(set)
     untagged_paths, component_holders, suspicious_untagged = defaultdict(list), defaultdict(set), []
+    subproject_files = defaultdict(list)
+    embedded_counts, embedded_holders, embedded_meta = defaultdict(int), defaultdict(set), {}
+    embedded_license_hits, unregistered_nested = [], []
     witnesses = defaultdict(list)
     for f in sorted(dependency_files(build, paths)):
         rel = os.path.relpath(f, tree)
@@ -173,16 +327,25 @@ def audit(tree, build, jsdec_tree, sdk_sources):
             name = 'generated'
         elif parts[0] == 'subprojects':
             name = parts[1]
+            subproject_files[name].append('/'.join(parts[2:]))
         else:
             name = 'rizin'
+        key = name if name in COMPONENTS else re.sub(r'-[0-9][0-9.]*$', '', name)
         text = Path(f).read_text(errors='replace')
         tags = {t.strip() for t in TAG.findall(text)}
         tags = {{'BSD-3': 'BSD-3-Clause'}.get(t, t) for t in tags}
         if not tags and ISC_RE.search(text):
             tags = {'ISC'}
+        file_holders = extract_copyrights(text)
+        emb = embedded_match(key, '/'.join(parts[2:])) if parts[0] == 'subprojects' else None
+        if emb:
+            emb_name, emb_spdx, emb_lic_rel, emb_needle = emb
+            embedded_counts[emb_name] += 1
+            embedded_holders[emb_name].update(file_holders)
+            embedded_meta[emb_name] = (name, key, emb_spdx, emb_lic_rel, emb_needle)
+            continue
         counts[name] += 1
         ids[name] |= tags
-        file_holders = extract_copyrights(text)
         component_holders[name].update(file_holders)
         for t in tags:
             witnesses[name, t].append(rel)
@@ -192,11 +355,21 @@ def audit(tree, build, jsdec_tree, sdk_sources):
                 holders[t].update(normalize_notice(h) for h in HOLDER.findall(text))
         if not tags:
             untagged[name] += 1
-            key = name if name in COMPONENTS else re.sub(r'-[0-9][0-9.]*$', '', name)
             if name in ('rizin', 'generated') or (key in COMPONENTS and COMPONENTS[key][1] is None):
                 untagged_paths[name].append(rel)
                 if scan_untagged_copyleft(text):
                     suspicious_untagged.append(rel)
+            elif key in COMPONENTS:
+                parent_spdx = COMPONENTS[key][0]
+                fams = detect_license_families(text)
+                if key in SELECTED_LICENSES and 'GPL-2.0-only' in fams and not spdx_allows_family(SELECTED_LICENSES[key], 'GPL-2.0-only'):
+                    # Dual-licensed files must still offer the elected alternative.
+                    if not (fams & {'BSD', 'MIT', 'Apache', 'ISC'}):
+                        embedded_license_hits.append(f'{rel} (GPL-2.0-only)')
+                        continue
+                unexpected = sorted(fam for fam in fams if not spdx_allows_family(parent_spdx, fam))
+                if unexpected:
+                    embedded_license_hits.append(f'{rel} ({", ".join(unexpected)})')
 
     components, texts = [], {}
 
@@ -238,6 +411,16 @@ def audit(tree, build, jsdec_tree, sdk_sources):
         how = f'{counts[name]} linked files, SPDX tags' if file is None else f'{counts[name]} linked files, {file}'
         add(name, spdx, how, directory / (license_file or file) if license_file or key == 'zydis' else None,
             selected_spdx=select_license(key, spdx))
+        for nested in discover_nested_licenses(directory, subproject_files.get(name, ()), key, license_file):
+            unregistered_nested.append(f'subprojects/{name}/{nested}')
+    for emb_name in sorted(embedded_meta):
+        parent_name, _, emb_spdx, emb_lic_rel, emb_needle = embedded_meta[emb_name]
+        lic_path = directories[parent_name] / emb_lic_rel
+        if emb_needle not in lic_path.read_text(errors='replace'):
+            raise PipelineError(Exit.UPSTREAM_CHANGED, f'{emb_name}: {emb_lic_rel} no longer contains {emb_needle!r}')
+        add(emb_name, emb_spdx, f'{embedded_counts[emb_name]} linked file(s) inside {parent_name}, {emb_lic_rel}', lic_path)
+        if embedded_holders[emb_name]:
+            component_holders[emb_name].update(embedded_holders[emb_name])
     for lib in sorted(sysroot):
         if lib not in SYSROOT:
             raise PipelineError(Exit.UPSTREAM_CHANGED, f'linked SDK library {lib} has no licence record')
@@ -266,6 +449,18 @@ def audit(tree, build, jsdec_tree, sdk_sources):
             'problem': 'untagged linked files contain copyleft text requiring manual review',
             'files': sorted(set(suspicious_untagged)),
             'remedy': 'Inspect each file and confirm its license is compatible with the combined binary.'})
+    if unregistered_nested:
+        unresolved.append({
+            'id': 'unregistered-nested-license',
+            'problem': 'linked subproject directories contain unregistered nested LICENSE/COPYING/NOTICE files',
+            'files': sorted(set(unregistered_nested)),
+            'remedy': 'Register the nested license as an embedded component (and ship its full text) or confirm it is already covered.'})
+    if embedded_license_hits:
+        unresolved.append({
+            'id': 'embedded-license-review',
+            'problem': 'untagged linked files in external subprojects carry inline license text not covered by the parent component SPDX expression',
+            'files': sorted(set(embedded_license_hits)),
+            'remedy': 'Register an embedded component with its verbatim notice text or verify compatibility with the parent component license.'})
     return {'components': components, 'license_texts': texts, 'unresolved': unresolved, 'linked_objects': len(objects),
             'untagged_files': dict(sorted(untagged.items())),
             'untagged_paths': dict(sorted(untagged_paths.items())),

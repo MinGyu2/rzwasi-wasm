@@ -698,6 +698,39 @@ class BuildLogicTest(Tree):
         isc = '/* Copyright (c) 2015 Nicholas Marriott <nicm@openbsd.org>\n * Permission to use, copy, modify, and distribute this software for any\n * purpose with or without fee is hereby granted */\n'
         self.assertTrue(licenses.ISC_RE.search(isc))
         self.assertEqual(licenses.extract_copyrights('Copyright 1995-2026 Mark Adler ";'), {'Copyright 1995-2026 Mark Adler'})
+        wrapped = (
+            '/*\n'
+            ' * Copyright 2011, 2012 The Regents of the University of\n'
+            ' * California.  All rights reserved.\n'
+            ' * Copyright (C) 1999-2015, International Business Machines\n'
+            ' * Corporation and others.  All Rights Reserved.\n'
+            ' * Copyright 2012, Samuel Neves <sneves@dei.uc.pt>.  You may use this under the\n'
+            ' * terms of the CC0.\n'
+            ' */\n'
+            '// © 2016 and later: Unicode, Inc. and others.\n'
+        )
+        self.assertEqual(
+            licenses.extract_copyrights(wrapped),
+            {
+                'Copyright 2011, 2012 The Regents of the University of California. All rights reserved.',
+                'Copyright (C) 1999-2015, International Business Machines Corporation and others. All Rights Reserved.',
+                'Copyright 2012, Samuel Neves <sneves@dei.uc.pt>.',
+                '© 2016 and later: Unicode, Inc. and others.',
+            },
+        )
+        musashi = '/* Copyright 1998-2001 Karl Stenerud.\n * Permission is hereby granted, free of charge, to any person obtaining\n * a copy of this software */'
+        self.assertIn('MIT', licenses.detect_license_families(musashi))
+        self.assertFalse(licenses.spdx_allows_family('BSD-3-Clause AND Apache-2.0 WITH LLVM-exception', 'MIT'))
+        self.assertTrue(licenses.spdx_allows_family('Unicode-DFS-2016', 'Unicode'))
+        self.assertEqual(licenses.embedded_match('tree-sitter', 'lib/src/unicode/utf8.h')[:2], ('tree-sitter-icu', 'Unicode-DFS-2016'))
+        self.assertEqual(licenses.embedded_match('capstone-next', 'arch/M68K/M68KDisassembler.c')[:2], ('capstone-musashi', 'MIT'))
+        sub = self.base / 'fake-sub'
+        (sub / 'sub').mkdir(parents=True)
+        (sub / 'LICENSE').write_text('top')
+        (sub / 'sub/LICENSE').write_text('nested-different')
+        self.assertEqual(licenses.discover_nested_licenses(sub, ['sub/a.c'], 'fake-sub', 'LICENSE'), ['sub/LICENSE'])
+        (sub / 'sub/LICENSE').write_text('top')
+        self.assertEqual(licenses.discover_nested_licenses(sub, ['sub/a.c'], 'fake-sub', 'LICENSE'), [])
 
     def test_digest_is_unambiguous(self):
         self.assertNotEqual(Digest('d').add('ab').add('c').hexdigest(), Digest('d').add('a').add('bc').hexdigest())
