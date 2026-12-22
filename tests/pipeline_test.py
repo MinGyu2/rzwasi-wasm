@@ -804,6 +804,83 @@ class BuildLogicTest(Tree):
                 self.assertEqual({u['id'] for u in res['unresolved']}, expected_ids)
                 self.assertTrue(any(expected_file in f for u in res['unresolved'] for f in u['files']), res['unresolved'])
 
+    def test_reuse_toml_and_rzwasi_attribution_and_lgpl_inventory(self):
+        from unittest import mock
+
+        anns_tree = self.base / f'reuse-{time.time_ns()}'
+        build_dir = anns_tree / 'build-wasm'
+        pristine = self.base / f'pristine-{time.time_ns()}'
+        rzwasi = self.base / f'rzwasi-{time.time_ns()}'
+        sdk = anns_tree / 'sdk'
+        for d in (anns_tree / 'librz/include/rz_util', anns_tree / 'librz/hash/algorithms/sm3',
+                  anns_tree / 'binrz/rizin', build_dir, pristine / 'librz/include/rz_util',
+                  pristine / 'librz/hash/algorithms/sm3', rzwasi / 'patches', sdk):
+            d.mkdir(parents=True, exist_ok=True)
+        (sdk / 'LICENSE').write_text('MIT OR NCSA\n')
+        (rzwasi / 'LICENSE').write_text('LGPL-3.0-only\n')
+        (rzwasi / 'patches/rzweb_session_api.c').write_text('/* shim */\n')
+        (pristine / 'REUSE.toml').write_text(
+            'version = 1\n\n'
+            '[[annotations]]\n'
+            'path = ["librz/include/**/**.h", "librz/include/**.h"]\n'
+            'precedence = "aggregate"\n'
+            'SPDX-FileCopyrightText = "2021 RizinOrg <info@rizin.re>"\n'
+            'SPDX-License-Identifier = "LGPL-3.0-only"\n'
+        )
+        inline_c = anns_tree / 'librz/core.c'
+        inline_c.write_text('// SPDX-License-Identifier: LGPL-3.0-only\n')
+        sm3_c = anns_tree / 'librz/hash/algorithms/sm3/sm3.c'
+        sm3_c.write_text('// SPDX-License-Identifier: LGPL-2.1-only\n')
+        (pristine / 'librz/hash/algorithms/sm3/sm3.c').write_text(sm3_c.read_text())
+        hdr = anns_tree / 'librz/include/rz_util/rz_buf.h'
+        hdr.write_text('/* plain header */\n')
+        (pristine / 'librz/include/rz_util/rz_buf.h').write_text(hdr.read_text())
+        shim = anns_tree / 'binrz/rizin/rzweb_session_api.c'
+        shim.write_text('/* added by rzwasi */\n')
+        deps = [str(p) for p in (inline_c, sm3_c, hdr, shim)]
+
+        def run_audit(extra_deps=()):
+            all_deps = set(deps) | {str(p) for p in extra_deps}
+            with (
+                mock.patch.object(licenses, 'linked_objects', return_value=all_deps),
+                mock.patch.object(licenses, 'object_paths', return_value=(all_deps, set(), set())),
+                mock.patch.object(licenses, 'dependency_files', return_value=all_deps),
+            ):
+                return licenses.audit(anns_tree, build_dir, None, sdk, pristine_rizin=pristine, rzwasi_tree=rzwasi)
+
+        res = run_audit()
+        self.assertEqual(res['unresolved'], [])
+        self.assertEqual(res['attribution'], {
+            'inline_spdx': 2, 'reuse_toml': 1, 'rzwasi_license': 1, 'subproject_reuse_toml': 0, 'unattributed': 0,
+        })
+        self.assertEqual(res['attribution_paths']['reuse_toml'], ['librz/include/rz_util/rz_buf.h'])
+        self.assertEqual(res['attribution_paths']['rzwasi_license'], ['binrz/rizin/rzweb_session_api.c'])
+        self.assertEqual(res['lgpl_files'], {'LGPL-2.1-only': ['librz/hash/algorithms/sm3/sm3.c']})
+        self.assertIn('2021 RizinOrg <info@rizin.re>', res['holders']['LGPL-3.0-only'])
+
+        stray = anns_tree / 'librz/stray.c'
+        stray.write_text('/* no tag and not in REUSE.toml */\n')
+        res_stray = run_audit([stray])
+        self.assertEqual({u['id'] for u in res_stray['unresolved']}, {'unattributed-rizin-files'})
+        self.assertEqual(res_stray['attribution_paths']['unattributed'], ['librz/stray.c'])
+
+        # Copyleft prose inside a REUSE.toml-covered header still triggers manual review.
+        hdr_bad = anns_tree / 'librz/include/rz_util/bad.h'
+        hdr_bad.write_text('/* GNU General Public License version 2 of the License. */\n')
+        res_bad = run_audit([hdr_bad])
+        self.assertIn('untagged-copyleft-review', {u['id'] for u in res_bad['unresolved']})
+
+        # Precedence check: override beats closest and aggregate.
+        ov = self.base / f'ov-{time.time_ns()}'
+        ov.mkdir()
+        (ov / 'REUSE.toml').write_text(
+            'version = 1\n'
+            '[[annotations]]\npath = "a/**"\nprecedence = "aggregate"\nSPDX-License-Identifier = "MIT"\nSPDX-FileCopyrightText = "A"\n'
+            '[[annotations]]\npath = "a/b.c"\nprecedence = "override"\nSPDX-License-Identifier = "BSD-2-Clause"\nSPDX-FileCopyrightText = "B"\n'
+        )
+        self.assertEqual(licenses.match_reuse(licenses.load_reuse_annotations(ov), 'a/b.c'), (['BSD-2-Clause'], ['B']))
+        self.assertEqual(licenses.match_reuse(licenses.load_reuse_annotations(ov), 'a/c.c'), (['MIT'], ['A']))
+
     def test_digest_is_unambiguous(self):
         self.assertNotEqual(Digest('d').add('ab').add('c').hexdigest(), Digest('d').add('a').add('bc').hexdigest())
         for bad in ('/a', '../a', 'a/../b', 'a//b', './a', 'a/', '', 'a\nb', None, 3):

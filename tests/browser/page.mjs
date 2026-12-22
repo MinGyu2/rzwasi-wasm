@@ -7,8 +7,9 @@ const lines = []
 const { test, note, state } = createReporter((line) => lines.push(line))
 const { bytes, expected } = buildElf()
 const requests = async () => (await fetch('/__requests')).json()
-const engineRequests = async () => (await requests()).filter((r) => /rizin\.(js|wasm)$/.test(r.path))
+const engineRequests = async () => (await requests()).filter((r) => /rizin\.(js|wasm)$/.test(new URL(r.path, location.href).pathname))
 const expectJsdec = new URL(location.href).searchParams.get('jsdec') === '1'
+const crossGlueUrl = new URL(location.href).searchParams.get('crossGlueUrl')
 
 await test('page is not cross-origin isolated', () => {
   assert.equal([self.crossOriginIsolated, typeof SharedArrayBuffer], [false, 'undefined'], 'isolation')
@@ -102,7 +103,7 @@ const inner = await new Promise((resolve) => {
   const worker = new Worker('./suite-worker.mjs', { type: 'module' })
   worker.onmessage = ({ data }) => { worker.terminate(); resolve(data) }
   worker.onerror = (e) => resolve({ state: { passed: 0, failed: 1 }, lines: [`FAIL suite Worker: ${e.message}`] })
-  worker.postMessage({ expectJsdec })
+  worker.postMessage({ expectJsdec, crossGlueUrl })
 })
 
 await fetch('/__result', { method: 'POST', body: JSON.stringify({

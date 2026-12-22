@@ -13,7 +13,9 @@ export function createReporter(print) {
         print(`ok   ${name}`)
       } catch (error) {
         state.failed++
-        print(`FAIL ${name}: ${error?.stack ?? error}`)
+        const msg = String(error?.message ?? error)
+        const detail = error?.stack && error.stack.includes(msg) ? error.stack : `${msg}\n${error?.stack ?? ''}`
+        print(`FAIL ${name}: ${detail}`)
       }
     },
   }

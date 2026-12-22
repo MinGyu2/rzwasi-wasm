@@ -46,13 +46,34 @@ pinned dependencies. Keep `LICENSE`, `RIZIN_LICENSE`, `THIRD_PARTY_LICENSES.txt`
 `MODIFICATIONS.md` and `licenses/` with the binaries, and link to them and to the
 archive from a place your users can find.
 
-`rizin.wasm` also contains libmspack, which is under LGPL-2.1-only. The archive
-holds it on its own, not combined with other code, in
-`sources/rizin/subprojects/libmspack`.
+`rizin.wasm` also contains unmodified code under `LGPL-2.1-only`: `libmspack`
+(for PDB/CAB extraction) and `librz/hash/algorithms/sm3` (for SM3 hashing). The
+archive holds them uncombined in their own directories:
+
+- `sources/rizin/subprojects/libmspack`
+- `sources/rizin/librz/hash/algorithms/sm3`
 
 The release pipeline blocks publishing unless `manifest.json` records
 `licensing.release_ready === true` and `licensing.unresolved.length === 0`.
 Deployment pipelines should enforce the same check before uploading `dist/`.
+
+## LGPL version note (engineering summary, not legal advice)
+
+- `LGPL-3.0-only`: Rizin core, `libdemangle`, `nettle`, `rizin-shell-parser`,
+  `rzar`, `rzgdb`, `rzheap`, `rzwinkd`, and the `IndAlok/rzwasi` shims
+  (`rzweb_emscripten_stubs.c`, `rzweb_session_api.c`,
+  `rz_emscripten_thread_stubs.h`, covered by `rzwasi/LICENSE`).
+- `LGPL-2.1-or-later`: listed in `licenses/components.json` under `lgpl_files`;
+  the "or later" clause permits using those files under LGPL-3.0.
+- `LGPL-2.1-only`: `libmspack` and `librz/hash/algorithms/sm3` (exact file list
+  in `licenses/components.json` under `lgpl_files`). These files do not carry an
+  "or later" clause, so they cannot be relicensed to LGPL-3.0/GPL-3.0. Both are
+  unmodified. Legal counsel should review the combination of `LGPL-2.1-only` and
+  `LGPL-3.0-only` code in a single linked WASM binary; if strict single-version
+  compatibility is required, remove or replace those components and rebuild.
+- Rizin headers without inline `SPDX-License-Identifier` tags are attributed via
+  Rizin's `REUSE.toml` (and `rzwasi`-added files via `rzwasi/LICENSE`); see
+  `attribution` and `attribution_paths` in `licenses/components.json`.
 
 ## Rebuilding
 
@@ -81,6 +102,18 @@ web application requires that you:
 - do not forbid modification of the library, or reverse engineering needed to
   debug such modifications, in your terms.
 
+### Sample Terms of Service clause (review with legal counsel)
+
+> This service incorporates third-party open-source library components governed
+> by the GNU Lesser General Public License (including LGPL-3.0-only and
+> LGPL-2.1-only; see the Open Source Notices page for complete texts and
+> corresponding source downloads). Nothing in these Terms restricts your right
+> to modify those LGPL-covered library components, to replace them using the
+> documented engine-loading interface, or to perform reverse engineering solely
+> to debug your modifications to those components. This exception does not
+> grant rights to proprietary portions of the service that are independent of
+> those libraries.
+
 ## Replacing the engine
 
 1. Unpack the archive, edit `sources/` and run `rebuild.sh` as shown above.
@@ -96,3 +129,15 @@ A web service has to pass such a URL on from its users, for example from a
 setting, and its Content Security Policy must allow that origin in `script-src`
 and `connect-src`. The replacement runs as code of the page: use only a URL that
 the user entered, never one from a link or from another user.
+
+## Deployment verification
+
+Before and after deploying `dist/` and `sources/`, run:
+
+    node scripts/verify-deployment.mjs https://example.org/rzwasi/
+
+It checks `manifest.json` (`release_ready === true`, `unresolved === []`,
+`use_gpl === false`), HTTP 200 and SHA-256/size of every required notice and
+engine file, `application/wasm` and JavaScript MIME types, and streamed
+SHA-256/size of the corresponding source archive (pass `--source-url` if hosted
+on a separate server or CDN, and `--check-cors <origin>` to verify CORS headers).

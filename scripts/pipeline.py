@@ -30,7 +30,10 @@ def main(argv):
     cfg = Config(root=ROOT, lock_timeout=float(os.environ.get('RZWASI_LOCK_TIMEOUT', 20)))
     if a.mode == 'audit':  # inside the nested build sandbox
         tree, result = Path(a.rest[0]), Path(a.rest[1])
-        write_file(result, dump_json(licenses.audit(tree, tree / 'build-wasm', tree.parent / '.jsdec-src', Path('/build/package/sources/emscripten'))))
+        write_file(result, dump_json(licenses.audit(
+            tree, tree / 'build-wasm', tree.parent / '.jsdec-src', Path('/build/package/sources/emscripten'),
+            pristine_rizin=Path('/build/package/sources/rizin'),
+            rzwasi_tree=Path('/build/package/sources/rzwasi'))))
         return Exit.OK
     commands.confinement(cfg, 'rw' if a.mode in ('update', 'bootstrap') else 'ro')
     selectors = {'ref': a.ref, 'rizin_version': a.rizin_version, 'jsdec': a.jsdec}

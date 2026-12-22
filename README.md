@@ -369,6 +369,16 @@ further charge, let users replace the engine (such as via
 `initRzwasi({ glueUrl })`), and do not forbid reverse engineering needed to debug
 library modifications. This is an engineering audit, not legal advice.
 
+Every linked Rizin file without an inline `SPDX-License-Identifier` tag is
+attributed through upstream `REUSE.toml` or `rzwasi/LICENSE` (for files added by
+`IndAlok/rzwasi`), and any truly unattributed file fails the release gate; see
+`attribution` and `attribution_paths` in `dist/licenses/components.json`.
+Linked `LGPL-2.1-only` files (`libmspack` and `librz/hash/algorithms/sm3`) and
+`LGPL-2.1-or-later` files are itemized separately under `lgpl_files` in
+`dist/licenses/components.json` and `dist/THIRD_PARTY_LICENSES.txt`; because
+`LGPL-2.1-only` has no "or later" clause, legal counsel should review the
+combined binary.
+
 `dist/MODIFICATIONS.md` states what was changed in rzwasi and Rizin, and when. It
 is generated from the `Date:` line of each patch, the date of the rzwasi commit
 and the diff of the Rizin tree. The build stops if a patch has no date or if a
@@ -376,7 +386,13 @@ file under LGPL-2.1 is modified, because that license wants a notice in the file
 
 `sources/` holds the complete corresponding source of each release as one
 archive, which the pipeline itself builds from. `dist/SOURCE.md` explains what to
-offer to recipients and how they rebuild or replace the engine.
+offer to recipients, provides a sample Terms of Service clause to review with
+legal counsel, and describes how recipients rebuild or replace the engine.
+Verify a live deployment with:
+
+```sh
+node scripts/verify-deployment.mjs https://example.org/rzwasi/
+```
 
 ## Tests
 
@@ -384,6 +400,7 @@ offer to recipients and how they rebuild or replace the engine.
 node tests/smoke-rzwasi.mjs [release-directory]
 RZWASI_BROWSER=/path/to/firefox node tests/browser-worker.test.mjs [release-directory]
 node tests/types.test.mjs [release-directory]
+node tests/verify-deployment.test.mjs [release-directory]
 python3 -B tests/pipeline_test.py [TestClass...]
 ```
 

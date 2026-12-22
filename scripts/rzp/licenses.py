@@ -7,6 +7,7 @@ row is re-checked against the component's own licence text.
 """
 import os
 import re
+import tomllib
 from collections import defaultdict
 from pathlib import Path
 
@@ -262,6 +263,109 @@ def scan_untagged_copyleft(text):
     return bool(UNTAGGED_COPYLEFT_RE.search(text))
 
 
+def reuse_glob_to_regex(pattern):
+    """Translates a REUSE.toml glob pattern into a compiled regular expression."""
+    out_re = []
+    i = 0
+    n = len(pattern)
+    while i < n:
+        if pattern[i:i + 3] == '**/':
+            out_re.append('(?:.*/)?')
+            i += 3
+        elif pattern[i:i + 2] == '**':
+            out_re.append('.*')
+            i += 2
+        elif pattern[i] == '*':
+            out_re.append('[^/]*')
+            i += 1
+        elif pattern[i] == '?':
+            out_re.append('[^/]')
+            i += 1
+        else:
+            out_re.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile('^' + ''.join(out_re) + '$')
+
+
+def load_reuse_annotations(root_dir):
+    """Loads version-1 REUSE.toml annotations from `root_dir`, if present."""
+    if not root_dir:
+        return []
+    path = Path(root_dir) / 'REUSE.toml'
+    if not path.is_file():
+        return []
+    data = tomllib.loads(path.read_text(encoding='utf-8'))
+    if data.get('version') != 1:
+        raise PipelineError(Exit.UPSTREAM_CHANGED, f'{path}: unsupported REUSE.toml version {data.get("version")!r}')
+    annotations = []
+    for ann in data.get('annotations', []):
+        raw_paths = ann.get('path', [])
+        patterns = [raw_paths] if isinstance(raw_paths, str) else list(raw_paths)
+        precedence = ann.get('precedence', 'closest')
+        if precedence not in ('closest', 'aggregate', 'override'):
+            raise PipelineError(Exit.UPSTREAM_CHANGED, f'{path}: unsupported precedence {precedence!r}')
+        spdx = ann.get('SPDX-License-Identifier')
+        raw_holders = ann.get('SPDX-FileCopyrightText', [])
+        holders = [raw_holders] if isinstance(raw_holders, str) else list(raw_holders)
+        annotations.append({
+            'regexes': [reuse_glob_to_regex(p) for p in patterns],
+            'patterns': patterns,
+            'precedence': precedence,
+            'spdx': spdx.strip() if isinstance(spdx, str) and spdx.strip() else None,
+            'holders': [normalize_notice(h) for h in holders if normalize_notice(h)],
+        })
+    return annotations
+
+
+def match_reuse(annotations, rel_posix):
+    """
+    Returns (spdx_list, holders_list) from matching REUSE.toml annotations for
+    a file without inline SPDX tags, honoring override > closest > aggregate.
+    """
+    matched = [ann for ann in annotations if any(rx.match(rel_posix) for rx in ann['regexes'])]
+    if not matched:
+        return [], []
+    overrides = [ann for ann in matched if ann['precedence'] == 'override']
+    if overrides:
+        chosen = [overrides[-1]]
+    else:
+        closest = [ann for ann in matched if ann['precedence'] == 'closest']
+        aggregates = [ann for ann in matched if ann['precedence'] == 'aggregate']
+        chosen = aggregates + ([closest[-1]] if closest else [])
+    spdx = []
+    holders = []
+    for ann in chosen:
+        if ann['spdx'] and ann['spdx'] not in spdx:
+            spdx.append(ann['spdx'])
+        for h in ann['holders']:
+            if h not in holders:
+                holders.append(h)
+    return spdx, holders
+
+
+def rzwasi_patch_license(rzwasi_tree):
+    """Returns the license declared by rzwasi/LICENSE if recognized, else None."""
+    if not rzwasi_tree:
+        return None
+    lic = Path(rzwasi_tree) / 'LICENSE'
+    if not lic.is_file():
+        return None
+    first = lic.read_text(encoding='utf-8', errors='replace').strip().splitlines()
+    if first and re.fullmatch(r'[A-Za-z0-9.+-]+', first[0].strip()):
+        return first[0].strip()
+    return None
+
+
+def rzwasi_added_basenames(rzwasi_tree):
+    """Lists regular C/H files shipped directly in rzwasi/patches/."""
+    if not rzwasi_tree:
+        return set()
+    pdir = Path(rzwasi_tree) / 'patches'
+    if not pdir.is_dir():
+        return set()
+    return {p.name for p in pdir.iterdir() if p.is_file() and p.suffix in ('.c', '.h')}
+
+
 def linked_objects(link_map):
     found = set()
     with open(link_map, errors='replace') as f:
@@ -308,12 +412,20 @@ def dependency_files(build, paths):
     return {os.path.normpath(build / f) for p in paths for f in deps[p]}
 
 
-def audit(tree, build, jsdec_tree, sdk_sources):
+def audit(tree, build, jsdec_tree, sdk_sources, pristine_rizin=None, rzwasi_tree=None):
     """Returns the component inventory and unresolved obligations as plain data."""
     objects = linked_objects(build / 'rizin.link-map.txt')
     paths, sysroot, extra = object_paths(build, objects)
+    reuse_root = Path(pristine_rizin) if pristine_rizin and Path(pristine_rizin).is_dir() else tree
+    reuse_annotations = load_reuse_annotations(reuse_root)
+    rzwasi_spdx = rzwasi_patch_license(rzwasi_tree)
+    rzwasi_added = rzwasi_added_basenames(rzwasi_tree)
+    pristine_path = Path(pristine_rizin) if pristine_rizin and Path(pristine_rizin).is_dir() else None
     ids, untagged, counts, holders = defaultdict(set), defaultdict(int), defaultdict(int), defaultdict(set)
     untagged_paths, component_holders, suspicious_untagged = defaultdict(list), defaultdict(set), []
+    attribution_paths = {'reuse_toml': [], 'rzwasi_license': [], 'unattributed': []}
+    inline_rizin_count = 0
+    lgpl_files = defaultdict(set)
     subproject_files = defaultdict(list)
     embedded_counts, embedded_holders, embedded_meta = defaultdict(int), defaultdict(set), {}
     embedded_license_hits, unregistered_nested = [], []
@@ -362,18 +474,62 @@ def audit(tree, build, jsdec_tree, sdk_sources):
         component_holders[name].update(file_holders)
         for t in tags:
             witnesses[name, t].append(rel)
+            if t.startswith('LGPL-2.1'):
+                lgpl_files[t].add(rel)
             if t == 'ISC':
                 holders[t].update(file_holders)
             else:
                 holders[t].update(normalize_notice(h) for h in HOLDER.findall(text))
+        if tags and name == 'rizin':
+            inline_rizin_count += 1
         if not tags:
             untagged[name] += 1
             if name in ('rizin', 'generated') or (key in COMPONENTS and COMPONENTS[key][1] is None):
                 untagged_paths[name].append(rel)
                 if scan_untagged_copyleft(text):
                     suspicious_untagged.append(rel)
+                if name == 'rizin':
+                    # Files added from IndAlok/rzwasi do not exist in pristine Rizin;
+                    # attribute them to rzwasi/LICENSE rather than Rizin's REUSE.toml.
+                    is_rzwasi_file = (
+                        pristine_path is not None
+                        and not (pristine_path / rel).exists()
+                        and os.path.basename(rel) in rzwasi_added
+                        and rzwasi_spdx is not None
+                    )
+                    if is_rzwasi_file:
+                        ids[name].add(rzwasi_spdx)
+                        witnesses[name, rzwasi_spdx].append(rel)
+                        attribution_paths['rzwasi_license'].append(rel)
+                        component_holders[name].add('IndAlok/rzwasi contributors (see LICENSE)')
+                    else:
+                        reuse_spdx, reuse_holders = match_reuse(reuse_annotations, rel)
+                        if reuse_spdx:
+                            for t in reuse_spdx:
+                                ids[name].add(t)
+                                witnesses[name, t].append(rel)
+                                if t.startswith('LGPL-2.1'):
+                                    lgpl_files[t].add(rel)
+                                holders[t].update(reuse_holders)
+                            component_holders[name].update(reuse_holders)
+                            attribution_paths['reuse_toml'].append(rel)
+                        else:
+                            attribution_paths['unattributed'].append(rel)
+                elif key in COMPONENTS and COMPONENTS[key][1] is None:
+                    reuse_spdx, reuse_holders = match_reuse(reuse_annotations, rel)
+                    if reuse_spdx:
+                        for t in reuse_spdx:
+                            ids[name].add(t)
+                            witnesses[name, t].append(rel)
+                            holders[t].update(reuse_holders)
+                        component_holders[name].update(reuse_holders)
+                        attribution_paths['reuse_toml'].append(rel)
             elif key in COMPONENTS:
                 parent_spdx = COMPONENTS[key][0]
+                if parent_spdx == 'LGPL-2.1-only':
+                    lgpl_files['LGPL-2.1-only'].add(rel)
+                elif parent_spdx == 'LGPL-2.1-or-later':
+                    lgpl_files['LGPL-2.1-or-later'].add(rel)
                 fams = detect_license_families(text)
                 if key in SELECTED_LICENSES and 'GPL-2.0-only' in fams and not spdx_allows_family(SELECTED_LICENSES[key], 'GPL-2.0-only'):
                     # Dual-licensed files must still offer the elected alternative.
@@ -397,8 +553,15 @@ def audit(tree, build, jsdec_tree, sdk_sources):
     rizin_tags = sorted(ids['rizin'] | ids['generated'])
     if odd := [t for t in rizin_tags if ' OR ' in t]:
         raise PipelineError(Exit.UPSTREAM_CHANGED, f'rizin has un-elected multi-license tag {odd[0]!r}')
-    add('rizin', ' AND '.join(rizin_tags),
-        f'{counts["rizin"]} linked sources and headers, {untagged["rizin"]} without a tag (assumed to follow the repository licence; paths listed in licenses/components.json)')
+    n_reuse = sum(1 for p in attribution_paths['reuse_toml'] if not p.startswith('subprojects/'))
+    n_rzwasi = len(attribution_paths['rzwasi_license'])
+    n_unattr = len(attribution_paths['unattributed'])
+    rizin_evidence = (
+        f'{counts["rizin"]} linked sources and headers '
+        f'({inline_rizin_count} inline SPDX, {n_reuse} REUSE.toml, {n_rzwasi} rzwasi/LICENSE, '
+        f'{n_unattr} unattributed)'
+    )
+    add('rizin', ' AND '.join(rizin_tags), rizin_evidence)
     if isc_files := witnesses.get(('rizin', 'ISC')):
         texts['rizin-ISC'] = str(tree / sorted(isc_files)[0])
     directories = {n: tree / 'subprojects' / n for n in counts if n not in ('rizin', 'generated')}
@@ -474,8 +637,23 @@ def audit(tree, build, jsdec_tree, sdk_sources):
             'problem': 'linked files in external subprojects carry SPDX tags or inline license text not covered by their declared component license',
             'files': sorted(set(embedded_license_hits)),
             'remedy': 'Register an embedded component with its verbatim notice text or verify compatibility with the declared component license.'})
+    if attribution_paths['unattributed']:
+        unresolved.append({
+            'id': 'unattributed-rizin-files',
+            'problem': 'linked Rizin files have neither an inline SPDX tag, a REUSE.toml entry, nor a rzwasi/LICENSE attribution',
+            'files': sorted(set(attribution_paths['unattributed'])),
+            'remedy': 'Inspect each file and confirm its license via upstream REUSE.toml, inline SPDX tags, or rzwasi/LICENSE.'})
     return {'components': components, 'license_texts': texts, 'unresolved': unresolved, 'linked_objects': len(objects),
             'untagged_files': dict(sorted(untagged.items())),
             'untagged_paths': dict(sorted(untagged_paths.items())),
+            'attribution': {
+                'inline_spdx': inline_rizin_count,
+                'reuse_toml': n_reuse,
+                'rzwasi_license': n_rzwasi,
+                'subproject_reuse_toml': sum(1 for p in attribution_paths['reuse_toml'] if p.startswith('subprojects/')),
+                'unattributed': n_unattr,
+            },
+            'attribution_paths': {k: sorted(v) for k, v in attribution_paths.items()},
+            'lgpl_files': {k: sorted(v) for k, v in sorted(lgpl_files.items())},
             'holders': {k: sorted(v) for k, v in sorted(holders.items())},
             'component_holders': {k: sorted(v) for k, v in sorted(component_holders.items()) if v}}

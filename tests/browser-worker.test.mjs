@@ -21,8 +21,36 @@ const roots = { dist, examples: resolve(here, '../examples'), tests: here, brows
 const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.json': 'application/json' }
 
 const requests = []
+const crossRequests = []
 let finish
 const finished = new Promise((r) => { finish = r })
+
+const markerGlue = async () => Buffer.concat([
+  await readFile(join(dist, 'rizin.js')),
+  Buffer.from('\nglobalThis.__rzwasiGlueReplaced = (globalThis.__rzwasiGlueReplaced ?? 0) + 1;\n'),
+])
+
+const crossServer = createServer(async (req, res) => {
+  const send = (status, type, body) => {
+    crossRequests.push({ path: req.url, status, type: type.split(';')[0] })
+    res.writeHead(status, {
+      'content-type': type,
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'access-control-allow-origin': '*',
+    }).end(body)
+  }
+  try {
+    const { pathname } = new URL(req.url, 'http://x')
+    if (pathname === '/own/rizin.js') return send(200, 'text/javascript', await markerGlue())
+    if (pathname === '/own/rizin.wasm') return send(200, 'application/wasm', await readFile(join(dist, 'rizin.wasm')))
+    send(404, 'text/plain', 'not found')
+  } catch {
+    send(404, 'text/plain', 'not found')
+  }
+})
+await new Promise((r) => crossServer.listen(0, '127.0.0.1', r))
+const crossGlueUrl = `http://127.0.0.1:${crossServer.address().port}/own/rizin.js`
 
 const server = createServer(async (req, res) => {
   const send = (status, type, body) => {
@@ -32,6 +60,7 @@ const server = createServer(async (req, res) => {
   try {
     const { pathname } = new URL(req.url, 'http://x')
     if (pathname === '/__requests') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(requests))
+    if (pathname === '/__cross_requests') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(crossRequests))
     if (pathname === '/__result') {
       let body = ''
       for await (const chunk of req) body += chunk
@@ -40,6 +69,8 @@ const server = createServer(async (req, res) => {
     }
     const wasm = () => readFile(join(dist, 'rizin.wasm'))
     if (pathname === '/alias/engine.wasm' || pathname === '/alias/rizin.wasm') return send(200, 'application/wasm', await wasm())
+    if (pathname === '/replacement/rizin.js' || pathname === '/replacement-no-wasm/rizin.js') return send(200, 'text/javascript', await markerGlue())
+    if (pathname === '/replacement/rizin.wasm') return send(200, 'application/wasm', await wasm())
     if (pathname === '/wrong-mime/rizin.wasm') return send(200, 'application/octet-stream', await wasm())
     if (pathname === '/broken/rizin.wasm') return send(200, 'application/wasm', '<!doctype html>')
     if (pathname === '/dropped/rizin.wasm') return req.socket.destroy()
@@ -54,7 +85,7 @@ const server = createServer(async (req, res) => {
   }
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
-const target = `http://127.0.0.1:${server.address().port}${BASE}browser/index.html?jsdec=${jsdec}`
+const target = `http://127.0.0.1:${server.address().port}${BASE}browser/index.html?jsdec=${jsdec}&crossGlueUrl=${encodeURIComponent(crossGlueUrl)}`
 
 const scratch = process.env.RZWASI_SCRATCH ?? fileURLToPath(new URL('../.tmp', import.meta.url))
 await mkdir(scratch, { recursive: true })
@@ -87,6 +118,8 @@ await Promise.race([exited, new Promise((r) => setTimeout(r, 5000).unref())])
 try { process.kill(-child.pid, 'SIGKILL') } catch { /* already gone */ }
 server.closeAllConnections()
 server.close()
+crossServer.closeAllConnections()
+crossServer.close()
 await rm(profile, { recursive: true, force: true, maxRetries: 5 })
 
 console.log(`${result.userAgent ?? browser}\n${result.lines.join('\n')}\n${result.passed} passed, ${result.failed} failed`)

@@ -223,6 +223,25 @@ def license_payload(cfg, staging, package, audit):
                 'Where an upstream REUSE license file retains template placeholders (<year>,',
                 '<owner>, <copyright holders>), the file is preserved verbatim below and actual',
                 'copyright notices extracted from linked source files are listed in this notice.']
+    attr = audit.get('attribution')
+    if attr:
+        notices += ['', 'Rizin file license attribution', '-' * 30,
+                    f'  inline SPDX tags:      {attr.get("inline_spdx", 0)}',
+                    f'  upstream REUSE.toml:   {attr.get("reuse_toml", 0)}',
+                    f'  rzwasi/LICENSE:        {attr.get("rzwasi_license", 0)}',
+                    f'  subproject REUSE.toml: {attr.get("subproject_reuse_toml", 0)}',
+                    f'  unattributed:          {attr.get("unattributed", 0)}',
+                    'Exact paths are recorded under attribution_paths in licenses/components.json.']
+    lgpl_files = audit.get('lgpl_files', {})
+    if lgpl_files:
+        notices += ['', 'LGPL-2.1 version-mixing inventory (review item, not legal advice)', '-' * 64,
+                    'LGPL-2.1-only files lack an "or later" relicensing clause. Unlike',
+                    'LGPL-2.1-or-later, they cannot be upgraded to LGPL-3.0 or GPL-3.0.',
+                    'They are kept unmodified and uncombined in their source directories.',
+                    'Legal review is recommended for combining LGPL-2.1-only and LGPL-3.0-only',
+                    'code in one static WASM binary.']
+        for spdx_id in sorted(lgpl_files):
+            notices += ['', f'[{spdx_id}] ({len(lgpl_files[spdx_id])} linked files)'] + [f'  {p}' for p in lgpl_files[spdx_id]]
     if audit['unresolved']:
         notices += ['', 'UNRESOLVED OBLIGATIONS', '-' * 22, 'This build must not be distributed until these are resolved:', '']
         notices += [f'* {u["problem"]}\n  Remedy: {u["remedy"]}\n  Files: {", ".join(u["files"])}' for u in audit['unresolved']]
@@ -259,8 +278,8 @@ def license_payload(cfg, staging, package, audit):
         f'build carry: {rizin_spdx}.\nSee THIRD_PARTY_LICENSES.txt.\n\n{"=" * 78}\nCOPYING.LESSER\n{"=" * 78}\n\n'
         + (rizin / 'COPYING.LESSER').read_text() + f'\n{"=" * 78}\nCOPYING\n{"=" * 78}\n\n' + (rizin / 'COPYING').read_text()))
     write_file(lic / 'components.json', dump_json({
-        k: audit.get(k, {} if k in ('untagged_paths', 'component_holders') else [])
-        for k in ('components', 'unresolved', 'linked_objects', 'untagged_files', 'untagged_paths', 'component_holders')}))
+        k: audit.get(k, {} if k in ('untagged_paths', 'component_holders', 'attribution', 'attribution_paths', 'lgpl_files') else [])
+        for k in ('components', 'unresolved', 'linked_objects', 'untagged_files', 'untagged_paths', 'attribution', 'attribution_paths', 'lgpl_files', 'component_holders')}))
 
 
 def write_stage(cfg, staging, engine, wasm, plan, exports, audit, package, archive_name):
