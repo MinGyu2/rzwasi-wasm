@@ -115,6 +115,9 @@ function parseExactJson(text, command) {
       }
     }
     if (!hasBigInt) return JSON.parse(text)
+    // Validate the original JSON before rewriting integer tokens so invalid
+    // inputs like [09007199254740993] or {9007199254740993:1} are rejected.
+    JSON.parse(text)
     // Inspect decoded string tokens so escaped forms like "\u0001bigint:0:" cannot collide.
     const usedIds = new Set()
     for (const [token] of text.matchAll(JSON_TOKEN)) {

@@ -133,6 +133,12 @@ export async function runSimulatedTests({ dist, test }) {
       assert.equal(s.cmdJson('x'), { name: '\u0001bigint:0:42' }, 'escaped bigint tag without bigints')
       script.output = '{"addr":9007199254740993,"bad":"\\x"}'
       assert.throws('INVALID_JSON', () => s.cmdJson('x'), 'invalid escape with bigint')
+      script.output = '[09007199254740993]'
+      assert.throws('INVALID_JSON', () => s.cmdJson('x'), 'leading zero with bigint')
+      script.output = '[-09007199254740993]'
+      assert.throws('INVALID_JSON', () => s.cmdJson('x'), 'negative leading zero with bigint')
+      script.output = '{9007199254740993:1}'
+      assert.throws('INVALID_JSON', () => s.cmdJson('x'), 'unquoted bigint object key')
       const pad = '\u0001bigint:' + ':'.repeat(10_000)
       script.output = JSON.stringify({ pad, addrs: Array(100).fill('PLACEHOLDER') }).replaceAll('"PLACEHOLDER"', '9007199254740993')
       const realParse = JSON.parse
