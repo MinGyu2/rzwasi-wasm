@@ -119,19 +119,32 @@ export async function runSimulatedTests({ dist, test }) {
       assert.throws('UNEXPECTED_SHAPE', () => s.listFunctions())
       script.output = '{"a":"18446744073709551615 \\\\\\" 9007199254740993","b":[9007199254740993,-9007199254740993,1.5e3,9007199254740991]}'
       assert.equal(s.cmdJson('x'), { a: '18446744073709551615 \\" 9007199254740993', b: [9007199254740993n, -9007199254740993n, 1500, 9007199254740991] }, 'exact integers')
-      script.output = '{"addr":9007199254740993,"name":"\\u0001bigint:42","more":"\\u0001\\u0062igint\\u003a\\u003a42","prefix":"x\\u0001bigint:::99","escaped":"\\\\u0001bigint:42","\\u0001bigint:7":9007199254740993}'
+      script.output = '{"addr":9007199254740993,"name":"\\u0001bigint:0:42","more":"\\u0001\\u0062igint\\u003a1\\u003a42","two":"\\u0001bigint:2:","prefix":"x\\u0001bigint:3:99","escaped":"\\\\u0001bigint:4:42","\\u0001bigint:5:":9007199254740993}'
       assert.equal(s.cmdJson('x'), {
         addr: 9007199254740993n,
-        name: '\u0001bigint:42',
-        more: '\u0001bigint::42',
-        prefix: 'x\u0001bigint:::99',
-        escaped: '\\u0001bigint:42',
-        '\u0001bigint:7': 9007199254740993n,
+        name: '\u0001bigint:0:42',
+        more: '\u0001bigint:1:42',
+        two: '\u0001bigint:2:',
+        prefix: 'x\u0001bigint:3:99',
+        escaped: '\\u0001bigint:4:42',
+        '\u0001bigint:5:': 9007199254740993n,
       }, 'escaped bigint tag stays string')
-      script.output = '{"name":"\\u0001bigint:42"}'
-      assert.equal(s.cmdJson('x'), { name: '\u0001bigint:42' }, 'escaped bigint tag without bigints')
+      script.output = '{"name":"\\u0001bigint:0:42"}'
+      assert.equal(s.cmdJson('x'), { name: '\u0001bigint:0:42' }, 'escaped bigint tag without bigints')
       script.output = '{"addr":9007199254740993,"bad":"\\x"}'
       assert.throws('INVALID_JSON', () => s.cmdJson('x'), 'invalid escape with bigint')
+      const pad = '\u0001bigint:' + ':'.repeat(10_000)
+      script.output = JSON.stringify({ pad, addrs: Array(100).fill('PLACEHOLDER') }).replaceAll('"PLACEHOLDER"', '9007199254740993')
+      const realParse = JSON.parse
+      let maxSourceLength = 0
+      JSON.parse = function (text, reviver) {
+        if (typeof text === 'string' && text.length > maxSourceLength) maxSourceLength = text.length
+        return realParse.call(this, text, reviver)
+      }
+      let parsed
+      try { parsed = s.cmdJson('x') } finally { JSON.parse = realParse }
+      assert(maxSourceLength < script.output.length + 3000, `transformed JSON grew too much: ${script.output.length} -> ${maxSourceLength}`)
+      assert(parsed.pad === pad && parsed.addrs.length === 100 && parsed.addrs.every((v) => v === 9007199254740993n), 'long colon run kept intact')
     })
   } finally {
     await rm(root, { recursive: true, force: true })

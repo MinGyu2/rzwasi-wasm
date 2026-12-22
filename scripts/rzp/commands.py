@@ -124,7 +124,11 @@ def update(cfg, run_dir, *, ref=None, rizin_version=None, jsdec=False, use_wasm_
     with RootLock(cfg.root, exclusive=True, timeout=cfg.lock_timeout):
         for name in ('dist', 'rzwasi', '.cache', '.tmp', 'sources'):
             real_dir(cfg.root / name)
-        publish.recover(cfg.root, release_verifier(cfg), **exchange)
+        if skip_tests:
+            if os.path.lexists(cfg.root / publish.JOURNAL):
+                raise PipelineError(Exit.PUBLISH, 'interrupted promotion needs a normal run before --skip-smoke-test')
+        else:
+            publish.recover(cfg.root, release_verifier(cfg), **exchange)
         versions = verify_toolchain(cfg)
         target = targets.resolve(cfg, ref)
         log(f'target {target.ref} {target.commit}')

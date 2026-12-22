@@ -518,6 +518,27 @@ class PublishTest(Tree):
                 else:
                     self.good = self.snapshot()
 
+    def test_skip_smoke_test_does_not_recover_or_touch_dist(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.update(self.swap(damage='yes', then=KeyboardInterrupt()), force=True)
+        journal_path = self.root / publish.JOURNAL
+        staging = self.root / json.loads(journal_path.read_text())['staging']
+
+        def state_of():
+            return {
+                str(p.relative_to(self.root)): (p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_ino)
+                for target in (self.root / 'dist', staging, journal_path)
+                for p in ([target] if target.is_file() else sorted(target.rglob('*')))
+                if p.is_file()
+            }
+        before = state_of()
+        self.assertIn('normal run', self.fails(Exit.PUBLISH, self.update, skip_tests=True))
+        self.assertEqual(state_of(), before)
+        self.assertFalse((self.root / '.unverified').exists())
+        self.assertEqual(self.update(), 'noop')
+        self.assertUntouched()
+        self.assertEqual(self.check(), [])
+
     def kill_during(self, when):
         """A child process that dies without cleanup, as with SIGKILL."""
         def exchange(src, dst, flags):

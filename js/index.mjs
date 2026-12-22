@@ -95,8 +95,8 @@ function checkVirtualPath(path) {
 // JSON
 
 const JSON_TOKEN = /"[^"\\]*(?:\\[^][^"\\]*)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g
-const BIGINT_TAG = '\u0001bigint:'
-const BIGINT_TAG_RUN = /\u0001bigint:(:*)/g
+const BIGINT_TAG_PREFIX = '\u0001bigint:'
+const BIGINT_TAG_ID = /\u0001bigint:(\d+):/g
 
 /**
  * JSON.parse that keeps integers outside the double-exact range as bigint.
@@ -115,18 +115,18 @@ function parseExactJson(text, command) {
       }
     }
     if (!hasBigInt) return JSON.parse(text)
-    // Inspect decoded string tokens so escaped forms like "\u0001bigint:" cannot collide.
-    let extraColons = 0
+    // Inspect decoded string tokens so escaped forms like "\u0001bigint:0:" cannot collide.
+    const usedIds = new Set()
     for (const [token] of text.matchAll(JSON_TOKEN)) {
       if (token.charCodeAt(0) !== 0x22) continue
-      if (!token.includes('\\') && !token.includes(BIGINT_TAG)) continue
+      if (!token.includes('\\') && !token.includes(BIGINT_TAG_PREFIX)) continue
       const decoded = JSON.parse(token)
-      if (!decoded.includes(BIGINT_TAG)) continue
-      for (const match of decoded.matchAll(BIGINT_TAG_RUN)) {
-        if (match[1].length + 1 > extraColons) extraColons = match[1].length + 1
-      }
+      if (!decoded.includes(BIGINT_TAG_PREFIX)) continue
+      for (const match of decoded.matchAll(BIGINT_TAG_ID)) usedIds.add(match[1])
     }
-    const tag = BIGINT_TAG + ':'.repeat(extraColons)
+    let id = 0
+    while (usedIds.has(String(id))) id++
+    const tag = `${BIGINT_TAG_PREFIX}${id}:`
     const source = text.replace(JSON_TOKEN, (token) => {
       if (token.charCodeAt(0) === 0x22 || token.length < 16 || !/^-?\d+$/.test(token)) return token
       const big = BigInt(token)
