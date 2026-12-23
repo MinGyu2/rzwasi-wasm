@@ -12,6 +12,7 @@ import io
 import json
 import multiprocessing
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,12 @@ SCRATCH.mkdir(exist_ok=True)
 from rzp import build, commands, licenses, publish, source, state, targets  # noqa: E402
 from rzp.config import Config  # noqa: E402
 from rzp.util import Digest, Exit, PipelineError, RootLock, dump_json, is_safe_relpath, sha256_file, write_file  # noqa: E402
+
+# The production code relies on the Git settings of the sandbox, such as disabled hooks and no
+# optional locks. Read them from there, so that these tests also notice when one is lost.
+for name in [n for n in os.environ if n.startswith('GIT_')]:
+    del os.environ[name]
+os.environ.update(re.findall(r'--setenv (GIT_\w+) ([^\s"$)]+)', (PROJECT / 'scripts/lib/sandbox.sh').read_text()))
 
 GIT_ENV = {**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@invalid',
            'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@invalid', 'GIT_AUTHOR_DATE': '2026-01-01T00:00:00Z', 'GIT_COMMITTER_DATE': '2026-01-01T00:00:00Z'}
