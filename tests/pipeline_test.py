@@ -82,6 +82,7 @@ class Tree(unittest.TestCase):
             (self.root / name).mkdir()
             (self.root / name / 'file').write_text(name)
         (self.root / 'LICENSE').write_text('LGPL-3.0-only\n')
+        (self.root / 'COPYING').write_text('GPL-3.0\n')
         (self.root / 'update-rzwasi.sh').write_text('#')
         self.upstream = self.base / 'rzwasi-remote'
         self.rizin = self.base / 'rizin-remote'
@@ -242,7 +243,7 @@ class CheckerTest(Tree):
 
     def test_changed_local_inputs_are_drift(self):
         self.update()
-        for name in ('js/index.mjs', 'locks/abi.json', 'patches/0001-link-es-module-factory.patch', 'tests/file', 'scripts/file'):
+        for name in ('COPYING', 'js/index.mjs', 'locks/abi.json', 'patches/0001-link-es-module-factory.patch', 'tests/file', 'scripts/file'):
             with self.subTest(name):
                 path = self.root / name
                 old = path.read_bytes()
@@ -914,7 +915,8 @@ class ScriptTest(unittest.TestCase):
             root.mkdir()
             for name in ('scripts', 'patches', 'locks', 'js', 'examples', 'tests'):
                 shutil.copytree(PROJECT / name, root / name, ignore=shutil.ignore_patterns('__pycache__'))
-            shutil.copy(PROJECT / 'LICENSE', root)
+            for name in ('LICENSE', 'COPYING'):
+                shutil.copy(PROJECT / name, root)
             script = root / 'update-rzwasi.sh'
             text = self.script.read_text()
             self.assertTrue(text.endswith('\nmain "$@"\n'))

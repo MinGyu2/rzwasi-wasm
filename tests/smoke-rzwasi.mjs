@@ -83,6 +83,7 @@ await test('licensing release gate passes and multi-licensed choices are recorde
   const sourceDoc = await text('SOURCE.md')
   assert(sourceDoc.includes('sources/rizin/subprojects/libmspack') && sourceDoc.includes('sources/rizin/librz/hash/algorithms/sm3'), 'SOURCE.md uncombined LGPL-2.1 paths')
   assert(sourceDoc.includes('Sample Terms of Service clause') && sourceDoc.includes('LGPL-2.1-only'), 'SOURCE.md ToS template and LGPL note')
+  for (const doc of [notices, sourceDoc]) assert(/LGPL-2\.1\s+Section 3 lets/.test(doc) && !/cannot be (?:relicensed|upgraded) to/.test(doc), 'LGPL-2.1 Section 3 note')
   note(`${manifest.licensing.components.length} components, release_ready=true`)
 })
 

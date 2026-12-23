@@ -235,9 +235,12 @@ def license_payload(cfg, staging, package, audit):
     lgpl_files = audit.get('lgpl_files', {})
     if lgpl_files:
         notices += ['', 'LGPL-2.1 version-mixing inventory (review item, not legal advice)', '-' * 64,
-                    'LGPL-2.1-only files lack an "or later" relicensing clause. Unlike',
-                    'LGPL-2.1-or-later, they cannot be upgraded to LGPL-3.0 or GPL-3.0.',
-                    'They are kept unmodified and uncombined in their source directories.',
+                    'LGPL-2.1-only files lack an "or later" clause. Unlike LGPL-2.1-or-later',
+                    'files, they cannot be used under LGPL-3.0 instead. Separately, LGPL-2.1',
+                    'Section 3 lets a recipient apply the ordinary GPL, version 2 or a newer',
+                    'published version such as GPL-3.0, to a given copy by altering its license',
+                    'notices. This project does not use that option: the files stay under',
+                    'LGPL-2.1-only, unmodified and uncombined in their source directories.',
                     'Legal review is recommended for combining LGPL-2.1-only and LGPL-3.0-only',
                     'code in one static WASM binary.']
         for spdx_id in sorted(lgpl_files):

@@ -6,7 +6,7 @@ REPOSITORY = 'https://github.com/IndAlok/rzwasi'
 SCHEMA = 1
 
 # Everything whose content decides what a build produces or how it is judged.
-INPUT_PATHS = ('LICENSE', 'update-rzwasi.sh', 'scripts', 'patches', 'locks', 'js', 'examples', 'tests')
+INPUT_PATHS = ('LICENSE', 'COPYING', 'update-rzwasi.sh', 'scripts', 'patches', 'locks', 'js', 'examples', 'tests')
 WRAPPER_PATHS = ('js',)
 
 

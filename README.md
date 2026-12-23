@@ -337,7 +337,8 @@ asset. Use object storage or another host and pass `wasmUrl`. Without the
 Original files in this repository (`update-rzwasi.sh`, `scripts/`, `patches/`,
 `locks/`, `js/`, `examples/`, `tests/`, `README.md`, `LICENSE`) are licensed
 under `LGPL-3.0-only` (see [LICENSE](./LICENSE)), matching upstream
-`IndAlok/rzwasi` (`LGPL-3.0-only`).
+`IndAlok/rzwasi` (`LGPL-3.0-only`). LGPL-3.0 incorporates the terms of GPL-3.0,
+whose full text is in [COPYING](./COPYING).
 
 Built artifacts combine Rizin and third-party components.
 `dist/THIRD_PARTY_LICENSES.txt`, `dist/licenses/components.json`, and

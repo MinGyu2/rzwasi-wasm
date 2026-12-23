@@ -67,8 +67,12 @@ Deployment pipelines should enforce the same check before uploading `dist/`.
   the "or later" clause permits using those files under LGPL-3.0.
 - `LGPL-2.1-only`: `libmspack` and `librz/hash/algorithms/sm3` (exact file list
   in `licenses/components.json` under `lgpl_files`). These files do not carry an
-  "or later" clause, so they cannot be relicensed to LGPL-3.0/GPL-3.0. Both are
-  unmodified. Legal counsel should review the combination of `LGPL-2.1-only` and
+  "or later" clause, so they cannot be used under LGPL-3.0 instead. Separately,
+  LGPL-2.1 Section 3 lets a recipient apply the ordinary GPL, version 2 or a newer
+  published version such as GPL-3.0, to a given copy by altering its license
+  notices; this is irreversible for that copy. This project does not use that
+  option: both components are unmodified and stay under `LGPL-2.1-only`.
+  Legal counsel should review the combination of `LGPL-2.1-only` and
   `LGPL-3.0-only` code in a single linked WASM binary; if strict single-version
   compatibility is required, remove or replace those components and rebuild.
 - Rizin headers without inline `SPDX-License-Identifier` tags are attributed via

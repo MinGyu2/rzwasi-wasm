@@ -101,7 +101,7 @@ check_root() {
   problem=$(location_problem "$PROJECT_ROOT")
   [[ -z $problem ]] || die 3 "refusing to run in $PROJECT_ROOT: $problem; move the checkout, for example below your home directory"
   # A stray copy of this script must not treat some other directory as its project.
-  for name in LICENSE scripts/lib/sandbox.sh scripts/pipeline.py scripts/rzp/config.py locks/toolchain.json locks/abi.json \
+  for name in LICENSE COPYING scripts/lib/sandbox.sh scripts/pipeline.py scripts/rzp/config.py locks/toolchain.json locks/abi.json \
     patches js/index.mjs examples tests; do
     [[ -e $PROJECT_ROOT/$name ]] || die 3 "$PROJECT_ROOT is not a complete rzwasi-wasm checkout: $name is missing"
   done
