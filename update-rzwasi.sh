@@ -5,8 +5,6 @@ set -euo pipefail
 IFS=$'\n\t'
 umask 022
 
-readonly EXPECTED_ROOT=/home/nix/share/ai-prj/web-static-analysis/rzwasi-wasm
-
 usage() {
   cat <<'USAGE'
 Usage: ./update-rzwasi.sh [options]
@@ -84,12 +82,29 @@ parse_args() {
   fi
 }
 
+# Prints why the sandbox could not confine a project at this physical path.
+location_problem() {
+  case $1/ in
+    /tmp/* | /build/* | /proc/* | /dev/* | /etc/* | /usr/* | /bin/* | /sbin/* | /lib/* | /lib32/* | /lib64/* | /opt/* | /nix/store/*)
+      echo 'the sandbox mounts its own files there'
+      ;;
+    /*/*/) [[ $1 != *[[:space:][:cntrl:]:\'\"\\\$\`]* ]] || echo 'the path has spaces, colons, quotes, backslashes or dollar signs' ;;
+    *) echo 'it is the file system root or directly below it' ;;
+  esac
+}
+
 check_root() {
   PROJECT_ROOT=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-  [[ $PROJECT_ROOT == "$EXPECTED_ROOT" ]] || die 3 "refusing to run in $PROJECT_ROOT; this script belongs to $EXPECTED_ROOT"
   [[ ! -L ${BASH_SOURCE[0]} ]] || die 3 "refusing to run through a symlink"
   [[ -O $PROJECT_ROOT ]] || die 3 "$PROJECT_ROOT is not owned by the current user"
-  local name
+  local name problem
+  problem=$(location_problem "$PROJECT_ROOT")
+  [[ -z $problem ]] || die 3 "refusing to run in $PROJECT_ROOT: $problem; move the checkout, for example below your home directory"
+  # A stray copy of this script must not treat some other directory as its project.
+  for name in LICENSE scripts/lib/sandbox.sh scripts/pipeline.py scripts/rzp/config.py locks/toolchain.json locks/abi.json \
+    patches js/index.mjs examples tests; do
+    [[ -e $PROJECT_ROOT/$name ]] || die 3 "$PROJECT_ROOT is not a complete rzwasi-wasm checkout: $name is missing"
+  done
   for name in scripts scripts/lib scripts/lib/sandbox.sh scripts/pipeline.py patches locks js tests examples \
     dist rzwasi sources .cache .tmp .emsdk .unverified .dist.journal.json; do
     [[ ! -L $PROJECT_ROOT/$name ]] || die 3 "$PROJECT_ROOT/$name is a symlink"

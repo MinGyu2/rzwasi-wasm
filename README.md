@@ -241,6 +241,11 @@ scripts/bootstrap-toolchain.sh   # once: Emscripten, Meson, Ninja, TypeScript in
 The host must provide bash, bubblewrap, git, node, python3, a C compiler, gzip,
 xz, flock and Firefox or Chromium. A build takes several minutes on 8 cores.
 
+The checkout may live in any directory you own, except below `/tmp`, `/opt` or
+another path that the sandbox mounts itself, directly below `/`, or in a path
+with spaces, colons, quotes, backslashes or dollar signs. The script stops with 3
+there, and also when it was copied without the rest of the project.
+
 **What is followed.** By default the branch that the remote's HEAD names, even
 when tags exist, because rzwasi ships patch-only commits. Its `VERSION` file
 selects the Rizin release unless `--rizin-version` is given. A build is current

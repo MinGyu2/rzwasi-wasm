@@ -908,11 +908,42 @@ class ScriptTest(unittest.TestCase):
             for option in ('--ref', '--rizin-version', '--jsdec', '--no-opt', '--force', '--skip-smoke-test', '--check'):
                 self.assertIn(option, r.stdout)
 
-    def test_other_locations_are_refused(self):
+    def test_a_complete_checkout_runs_anywhere(self):
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as d:
+            root = Path(d).resolve() / 'moved'
+            root.mkdir()
+            for name in ('scripts', 'patches', 'locks', 'js', 'examples', 'tests'):
+                shutil.copytree(PROJECT / name, root / name, ignore=shutil.ignore_patterns('__pycache__'))
+            shutil.copy(PROJECT / 'LICENSE', root)
+            script = root / 'update-rzwasi.sh'
+            text = self.script.read_text()
+            self.assertTrue(text.endswith('\nmain "$@"\n'))
+            script.write_text(text.removesuffix('main "$@"\n') + 'check_root\necho "$PROJECT_ROOT"\n')
+            script.chmod(0o755)
+            r = self.call(script=script)
+            self.assertEqual((r.returncode, r.stdout), (0, f'{root}\n'), r.stderr)
+            (root / 'locks/abi.json').unlink()
+            r = self.call(script=script)
+            self.assertEqual(r.returncode, Exit.UNSAFE_ROOT)
+            self.assertIn('locks/abi.json is missing', r.stderr)
+
+    def test_locations_that_cannot_be_confined(self):
+        code = 'source <(sed "/^main /d" "$0"); location_problem "$1"'
+        for path, fine in (('/home/me/rzwasi-wasm', True), ('/srv/x', True), ('/home/사용자/rz', True), ('/tmpfiles/rz', True), ('/nix/work/rz', True),
+                           ('/', False), ('/rzwasi-wasm', False), ('/tmp/rz', False), ('/build/rz', False), ('/opt/rz', False), ('/usr/src/rz', False),
+                           ('/nix/store/rz', False), ('/home/me/a b', False), ('/home/me/a:b', False), ('/home/me/a\nb', False), ("/home/me/a'b", False),
+                           ('/home/me/a"b', False), ('/home/me/a\\b', False), ('/home/me/$x', False), ('/home/me/`x`', False)):
+            with self.subTest(path):
+                r = subprocess.run(['bash', '-c', code, self.script, path], capture_output=True, text=True)
+                self.assertEqual((r.returncode, r.stderr, not r.stdout), (0, '', fine), r.stdout)
+
+    def test_stray_copies_and_links_are_refused(self):
         with tempfile.TemporaryDirectory(dir=SCRATCH) as d:
             copy = Path(d) / 'update-rzwasi.sh'
             shutil.copy(self.script, copy)
-            self.assertEqual(self.call('--check', script=copy).returncode, Exit.UNSAFE_ROOT)
+            r = self.call('--check', script=copy)
+            self.assertEqual(r.returncode, Exit.UNSAFE_ROOT)
+            self.assertIn('not a complete rzwasi-wasm checkout', r.stderr)
             link = Path(d) / 'link.sh'
             link.symlink_to(self.script)
             self.assertEqual(self.call('--check', script=link).returncode, Exit.UNSAFE_ROOT)
